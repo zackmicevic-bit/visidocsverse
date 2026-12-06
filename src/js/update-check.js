@@ -41,7 +41,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, stagedBootAllowed, stageBundle, requestStagedRestart, runningWebVersion } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.34';
+export const APP_VERSION = '1.0.35';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -145,6 +145,11 @@ function validInfo(o) {
       assetsUrl: parsed.assetsUrl || '',
       mirrorUrl: parsed.mirrorUrl || '',
       sha256: parsed.sha256 || '',
+      // Bundle aliases (the stager + manual/auto gates use bundle* names;
+      // without these every check degrades to 'no-sha' / urls=1 — v34 bug).
+      bundleUrl: parsed.assetsUrl || '',
+      bundleMirrorUrl: parsed.mirrorUrl || '',
+      bundleSha256: parsed.sha256 || '',
       signature: parsed.signature || '',
       minShellVersion: parsed.minShellVersion || '',
       releaseDate: parsed.releaseDate || '',
@@ -316,11 +321,13 @@ export async function checkForUpdates(notify) {
   // never a dead Restart button.
   let staged = false;
   try {
-    if (info.isWebUpdate && WEB_LOADER_ENABLED && stagedBootAllowed() && (info.bundleUrl || info.mirrorUrl) && info.bundleSha256) {
+    const hasUrl = !!(info.bundleUrl || info.assetsUrl || info.mirrorUrl || info.bundleMirrorUrl);
+    const hasSha = !!(info.bundleSha256 || info.sha256);
+    if (info.isWebUpdate && WEB_LOADER_ENABLED && stagedBootAllowed() && hasUrl && hasSha) {
       const r = await stageBundle(info);
       staged = !!(r && r.ok);
-    } else if (info.isWebUpdate && WEB_LOADER_ENABLED && (info.bundleUrl || info.mirrorUrl) && loaderBackend() === 'browser') {
-      info.downloadUrl = info.downloadUrl || info.bundleUrl || info.mirrorUrl;
+    } else if (info.isWebUpdate && WEB_LOADER_ENABLED && hasUrl && loaderBackend() === 'browser') {
+      info.downloadUrl = info.downloadUrl || info.bundleUrl || info.assetsUrl || info.mirrorUrl;
     }
   } catch {}
   // One popup, not two: if the user already opened the manual result modal,
@@ -430,18 +437,20 @@ export async function manualUpdateCheck(notify) {
   let staged = false;
   let stageReason = '';
   try {
+    const hasUrl = !!(info.bundleUrl || info.assetsUrl || info.mirrorUrl || info.bundleMirrorUrl);
+    const hasSha = !!(info.bundleSha256 || info.sha256);
     if (!WEB_LOADER_ENABLED) stageReason = 'loader-off';
     else if (!info.isWebUpdate) stageReason = 'no-web-update';
-    else if (!(info.bundleUrl || info.mirrorUrl)) stageReason = 'no-url';
-    else if (!info.bundleSha256) stageReason = 'no-sha';
+    else if (!hasUrl) stageReason = 'no-url';
+    else if (!hasSha) stageReason = 'no-sha';
     else if (!stagedBootAllowed()) stageReason = 'gate-closed-' + loaderBackend();
     else {
       const r = await stageBundle(info);
       staged = !!(r && r.ok);
       if (!staged) stageReason = (r && r.reason) || 'unknown';
     }
-    if (info.isWebUpdate && WEB_LOADER_ENABLED && (info.bundleUrl || info.mirrorUrl) && loaderBackend() === 'browser' && !staged) {
-      info.downloadUrl = info.downloadUrl || info.bundleUrl || info.mirrorUrl;
+    if (info.isWebUpdate && WEB_LOADER_ENABLED && hasUrl && loaderBackend() === 'browser' && !staged) {
+      info.downloadUrl = info.downloadUrl || info.bundleUrl || info.assetsUrl || info.mirrorUrl;
     }
   } catch { if (!stageReason) stageReason = 'exception'; }
   try { info._staged = staged; } catch {}
@@ -453,12 +462,19 @@ export async function manualUpdateCheck(notify) {
       + ' NL=' + (neutralinoPresent() ? '1' : '0')
       + ' gate=' + (stagedBootAllowed() ? '1' : '0')
       + ' web=' + (info.isWebUpdate ? '1' : '0')
-      + ' urls=' + ((info.mirrorUrl ? 1 : 0) + (info.bundleUrl ? 1 : 0))
-      + ' sha=' + (info.bundleSha256 ? '1' : '0');
+      + ' urls=' + (((info.mirrorUrl || info.bundleMirrorUrl) ? 1 : 0) + ((info.bundleUrl || info.assetsUrl) ? 1 : 0))
+      + ' sha=' + ((info.bundleSha256 || info.sha256) ? '1' : '0');
   } catch {}
   // Modal only — no banner here, so manual checks never stack two popups.
-  // (The modal's Restart/Download proxy the banner's buttons, which work
-  // while the banner stays hidden.)
+  // Sync the hidden banner buttons first: the modal's Restart/Download proxy
+  // them, and without this they hold a stale URL (v34 bug: Download fell back
+  // to the homepage instead of the installer).
+  try {
+    const bdl = document.getElementById('updateDownloadBtn');
+    if (bdl && info.downloadUrl) { bdl.hidden = false; bdl.dataset.url = info.downloadUrl; }
+    const brs = document.getElementById('updateRestartBtn');
+    if (brs) brs.hidden = !staged;
+  } catch {}
   showUpdateCheckModal('available', info);
   return 'shown';
 }
