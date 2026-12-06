@@ -101,7 +101,22 @@ import { origPut, origGet, origKeys, origDelete } from './origstore.js';
 import { diskUsable, diskVaultDir, diskPut, diskGetBlob, diskDelete, diskListKeys, diskVaultLabel } from './diskvault.js';
 import { decideDiskBoot, BUNDLED_WEB_VERSION, markBootOk, runningWebVersion, loaderBackend } from './web-loader.js';
 
-// Disk-staged boot gate (v56: zero-friction OTA, no reload, no localStorage).
+// Bridge-first init (v57: fixes the v55/v56 dead-on-install brick).
+// The Neutralino client QUEUES every native call until init + ready — so the
+// old gate-before-init order awaited queued filesystem calls whose flush
+// needed the very init the gate was blocking: a deterministic deadlock
+// (boot:module forever, no overlay, dead buttons — the 1.0.55 screenshot).
+// The bridge inits here (token consumed exactly once); the disk gate below
+// then has a live bridge. A staged boot swaps in place on this same Window,
+// so the swapped-in module sees __neutralinoInitDone and skips re-init,
+// reusing this live connection (no second socket on the spent token).
+if (typeof Neutralino !== 'undefined' && !window.__neutralinoInitDone) {
+  try { window.addEventListener('ready', () => { try { window.__bridgeReady = true; } catch {} }); } catch {} // bridge liveness: client + framework "ready" both need the WS
+  try { Neutralino.init(); window.__neutralinoInitDone = true; } catch {}
+}
+
+// Disk-staged boot gate (v56: zero-friction OTA, no reload, no localStorage;
+// v57: runs POST-init — see bridge-first above).
 // The running app stages the bundle itself to %APPDATA%\VisiDocsverse\stage\
 // in the background; decideDiskBoot reads + verifies it via the native
 // filesystem (async — never the wedging synchronous store touch). When a
@@ -117,7 +132,16 @@ import { decideDiskBoot, BUNDLED_WEB_VERSION, markBootOk, runningWebVersion, loa
 const __diskBooted = await (async () => {
   try {
     if (window.__runningWebVersion) return false;
-    const d = await decideDiskBoot(BUNDLED_WEB_VERSION);
+    // Belt-and-braces (v57): even with the bridge up, a broken native layer
+    // must never hang boot — 8s then a normal shell boot (the update simply
+    // applies on a later launch; the banner keeps saying so).
+    let d = null;
+    try {
+      d = await Promise.race([
+        decideDiskBoot(BUNDLED_WEB_VERSION),
+        new Promise((res) => setTimeout(() => res(null), 8000)),
+      ]);
+    } catch { d = null; }
     if (d) {
       try { window.__stagedBoot = d; } catch (e) {}
       try { if (window.__swapNote) window.__swapNote('gate-disk-' + d.version); } catch (e) {}
@@ -144,12 +168,12 @@ const __diskBooted = await (async () => {
 // a DOM-only pane can sit invisible in a hidden window (looks like "no dialog").
 // os.showMessageBox is an OS-modal native dialog — visible even if the window
 // is hidden — so it is the primary guard; the DOM pane stays as fallback.
-if (typeof Neutralino !== 'undefined' && !window.__neutralinoInitDone) {
-  try { window.addEventListener('ready', () => { try { window.__bridgeReady = true; } catch {} }); } catch {} // bridge liveness: client + framework "ready" both need the WS
-  // Single init per Window (v40): document.write swaps keep the same Window
-  // and the same live bridge — re-initing would open a second socket on a
-  // spent one-time token. The swapped document reuses the live connection.
-  try { Neutralino.init(); window.__neutralinoInitDone = true; } catch {}
+if (typeof Neutralino !== 'undefined' && window.__neutralinoInitDone && !window.__windowCloseWired) {
+  try { window.__windowCloseWired = true; } catch {}
+  // Bridge is up (pre-gate since v57; the swapped-in module reuses it and
+  // lands here once — the shell threw STAGED-BOOT before wiring anything, so
+  // this registers exactly once per Window). Single init per Window (v40):
+  // re-initing would open a second socket on a spent one-time token.
   // X-button close. FAIL-SAFE: any error evaluating the guard holds the exit
   // (shows the dialogs) instead of silently quitting — a crash must never
   // look like "no dialog". When the file backup is fresh we exit at once so
