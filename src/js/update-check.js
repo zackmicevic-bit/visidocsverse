@@ -32,10 +32,10 @@
 //      Licensing/trial impact: none — staging touches only visidocsverse.web.*
 //      + the bundle store; trial (visidocsverse.trial.v1), license cache and
 //      EULA acceptance persist untouched (same origin, same keys).
-import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, stagedBootAllowed, stageBundle, requestStagedRestart, runningWebVersion } from './web-loader.js';
+import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, stagedBootAllowed, stageBundle, requestStagedRestart, runningWebVersion } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.23';
+export const APP_VERSION = '1.0.24';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -64,6 +64,9 @@ const MAX_NOTE_LEN = 280;
 export function needsUpdateCheck() {
   try {
     if (window.__TAURI__ || window.__TAURI_INTERNALS__ || window.__TAURI_METADATA__) return true;
+    // Neutralino shells serve over http://localhost:<port> — without this the
+    // checker silently skips itself and no banner can ever appear there.
+    if (neutralinoPresent()) return true;
     const p = String(location.protocol || '').toLowerCase();
     if (p === 'file:' || p === 'tauri:' || p === 'wry:' || p === 'app:') return true;
     if (/tauri\.localhost$/i.test(location.hostname || '')) return true;
