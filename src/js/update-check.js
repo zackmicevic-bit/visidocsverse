@@ -34,14 +34,17 @@
 //      bundleUrl; the Download BUTTON uses downloadUrl via system browser
 //      (navigation, no CORS), so it is unaffected either way.
 //      v1 readers (pre-OTA shells) ignore v2 keys and use latestVersion +
-//      downloadUrl; v2 readers prefer latestWebVersion and stage the bundle.
-//      Licensing/trial impact: none — staging touches only visidocsverse.web.*
-//      + the bundle store; trial (visidocsverse.trial.v1), license cache and
-//      EULA acceptance persist untouched (same origin, same keys).
-import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, stagedBootAllowed, stageBundle, requestStagedRestart, runningWebVersion } from './web-loader.js';
+//      downloadUrl; v2 readers prefer latestWebVersion and stage the bundle
+//      to DISK in the background (stageBundleToDisk — native filesystem,
+//      no localStorage, no IndexedDB, no reload, no user step; it applies on
+//      the next natural launch via decideDiskBoot).
+//      Licensing/trial impact: none — disk staging writes only
+//      %APPDATA%\VisiDocsverse\stage\; trial (visidocsverse.trial.v1),
+//      license cache and EULA acceptance persist untouched.
+import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, runningWebVersion, stageBundleToDisk } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.54';
+export const APP_VERSION = '1.0.56';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -247,8 +250,13 @@ export function showUpdateBanner(info, notify, opts) {
   const staged = !!(opts && opts.staged);
   const running = (info.isWebUpdate && WEB_LOADER_ENABLED) ? runningWebVersion() : APP_VERSION;
   const t = document.getElementById('updateTitle');
-  if (t) t.textContent = staged
-    ? `Visi|Docsverse ${info.latestVersion} is staged — restart to apply (you have ${running})`
+  // v56: zero-friction — web updates download themselves in the background
+  // and apply on the next natural launch. No extra launcher, no Restart, no
+  // extra step: just close and reopen when convenient.
+  if (t) t.textContent = (info.isWebUpdate && WEB_LOADER_ENABLED)
+    ? (staged
+      ? `Visi|Docsverse ${info.latestVersion} downloaded — close and reopen to use it (you have ${running})`
+      : `Visi|Docsverse ${info.latestVersion} is ready — it will apply next time you open the app (you have ${running})`)
     : `Visi|Docsverse ${info.latestVersion} is available (you have ${running})`;
   const n = document.getElementById('updateNotes');
   if (n) {
@@ -257,25 +265,32 @@ export function showUpdateBanner(info, notify, opts) {
     if (info.releaseNotes && info.releaseNotes.length) {
       bits.push('<ul>' + info.releaseNotes.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>');
     }
-    n.innerHTML = bits.join('') || '<div class="upb-date">A newer version is ready to download.</div>';
+    if (info.isWebUpdate && WEB_LOADER_ENABLED) {
+      bits.push(staged
+        ? '<div class="upb-date">The update is already on this machine — just close the app and open it again when convenient. Nothing to download, nothing to reinstall.</div>'
+        : '<div class="upb-date">Downloading in the background — you can keep working. It applies by itself next time you open the app.</div>');
+    }
+    n.innerHTML = bits.join('') || '<div class="upb-date">A newer version is ready.</div>';
   }
   const dl = document.getElementById('updateDownloadBtn');
+  // v56: web updates never offer the installer Download (pinned Setup would be
+  // stale); installer (non-web) updates still do.
   if (dl) {
-    if (info.downloadUrl) { dl.hidden = false; dl.dataset.url = info.downloadUrl; }
+    if (!info.isWebUpdate && info.downloadUrl) { dl.hidden = false; dl.dataset.url = info.downloadUrl; }
     else { dl.hidden = true; delete dl.dataset.url; }
   }
   const rs = document.getElementById('updateRestartBtn');
-  if (rs) rs.hidden = !staged; // Restart only when a bundle is actually staged
+  if (rs) rs.hidden = true; // retired since v55 — reloads wedge the profile; updates apply on next natural launch
   b.hidden = false;
   placeUpdateBanner();
-  if (typeof notify === 'function') { try { notify(staged ? `Visi|Docsverse ${info.latestVersion} staged — restart to apply` : `Visi|Docsverse ${info.latestVersion} is available`); } catch {} }
+  if (typeof notify === 'function') { try { notify(`Visi|Docsverse ${info.latestVersion} is ready — it will apply next time you open the app`); } catch {} }
 }
 
 export function hideUpdateBanner(record) {
   const b = document.getElementById('updateBanner');
   const t = document.getElementById('updateTitle');
   if (record && t) {
-    const m = /Visi\|Docsverse (\S+) is (?:available|staged)/.exec(t.textContent || '');
+    const m = /Visi\|Docsverse (\S+) (?:is (?:available|ready)|downloaded)/.exec(t.textContent || '');
     if (m) recordDismissed(m[1]);
   }
   if (b) b.hidden = true;
@@ -308,10 +323,15 @@ export async function copyReceiptSearch(notify) {
 
 // One check pass. Returns 'skipped' | 'current' | 'invalid' | 'dismissed' | 'shown'.
 // v2 feeds compare the RUNNING web version (OTA, staged or live); v1 feeds
-// compare APP_VERSION (installer). Licensing/trial are untouched: staging
-// writes only visidocsverse.web.* + the bundle IDB store, never trial,
+// compare APP_VERSION (installer). Licensing/trial are untouched: disk
+// staging writes only %APPDATA%\VisiDocsverse\stage\, never trial,
 // license-cache or EULA keys, and the swap keeps the origin (so their storage
 // survives byte-for-byte).
+// v56: zero-friction OTA — the app stages the bundle ITSELF in the background
+// to disk (native filesystem: no localStorage, no IndexedDB, no reload, no
+// user step) and the boot gate applies it on the next natural launch. The
+// banner is info-only; the staging runs fire-and-forget and upgrades the
+// banner text when the bytes land.
 export async function checkForUpdates(notify) {
   if (!needsUpdateCheck()) return 'skipped';
   const info = await fetchLatest();
@@ -322,27 +342,25 @@ export async function checkForUpdates(notify) {
     : isNewerVersion(running, info.latestVersion);
   if (!newer) return 'current';
   if (dismissedVersion() === info.latestVersion) return 'dismissed';
-  // Stage the bundle in the background (best-effort, silent). Any failure —
-  // offline, quota, bad hash — falls back to the installer Download link,
-  // never a dead Restart button.
-  let staged = false;
-  try {
-    const hasUrl = !!(info.bundleUrl || info.assetsUrl || info.mirrorUrl || info.bundleMirrorUrl);
-    const hasSha = !!(info.bundleSha256 || info.sha256);
-    if (info.isWebUpdate && WEB_LOADER_ENABLED && stagedBootAllowed() && hasUrl && hasSha) {
-      const r = await stageBundle(info);
-      staged = !!(r && r.ok);
-    } else if (info.isWebUpdate && WEB_LOADER_ENABLED && hasUrl && loaderBackend() === 'browser') {
-      info.downloadUrl = info.downloadUrl || info.bundleUrl || info.assetsUrl || info.mirrorUrl;
-    }
-  } catch {}
   // One popup, not two: if the user already opened the manual result modal,
   // the delayed auto check must not pop its banner over it.
   try {
     const m = document.getElementById('updateCheckModal');
     if (m && !m.hidden) return 'dismissed';
   } catch {}
-  showUpdateBanner(info, notify, { staged });
+  showUpdateBanner(info, notify, { staged: false });
+  // Background disk staging (fire-and-forget — never blocks the UI, never
+  // throws outward). On success the banner upgrades to the "downloaded —
+  // close and reopen" text so the user knows nothing more is needed.
+  if (info.isWebUpdate && WEB_LOADER_ENABLED) {
+    try {
+      stageBundleToDisk(info).then((r) => {
+        try {
+          if (r && r.ok) showUpdateBanner(info, notify, { staged: true });
+        } catch {}
+      }).catch(() => {});
+    } catch {}
+  }
   return 'shown';
 }
 
@@ -389,26 +407,21 @@ export function showUpdateCheckModal(kind, info, detail) {
     if (b) {
       const bits = [];
       bits.push(`<div>You have ${esc(running)}.</div>`);
-      const sreason = (info && info._stageReason) || '';
-      const sdetail = (info && info._stageDetail) || '';
-      if (staged) {
-        bits.push('<div class="ucm-ver">Press Restart to apply it — no reinstall.</div>');
+      if (info.isWebUpdate) {
+        bits.push(staged
+          ? '<div class="ucm-ver">The update is already downloaded on this machine — just close the app and open it again when convenient. Nothing to install, nothing else to press.</div>'
+          : '<div class="ucm-ver">The update downloads itself in the background and applies next time you open the app — just close and reopen when convenient. Nothing to install, nothing else to press.</div>');
       } else {
-        // The reason is ALWAYS named now (manualUpdateCheck guarantees a
-        // non-empty stageReason; 'unknown' is the last-resort fallback so a
-        // silent "didn't work" can never return).
-        bits.push('<div class="ucm-ver">The quick update didn\'t work (staging: ' + esc(sreason || 'unknown') + ') — press Download instead.</div>');
-        // Shell-side facts for diagnosis (/backend/protocol/bridge/gate/inputs).
-        // Decisive when staging fails: it tells whether the app is even in a
-        // state that can stage (installed shell) or a detached copy that can't.
-        if (sdetail) bits.push('<div class="ucm-ver">Details: ' + esc(sdetail) + '</div>');
+        bits.push('<div class="ucm-ver">A new installer is available — press Download.</div>');
       }
       b.innerHTML = bits.join('');
     }
-    // Restart-only by design: Download appears solely as a fallback when
-    // staging failed, so the normal case is one button, one click.
-    if (dl && !staged && info.downloadUrl) dl.hidden = false;
-    if (rs && staged) rs.hidden = false;
+    // v56: web updates never offer Download (the pinned installer would be a
+    // stale version) or Restart (in-app reloads wedge the profile — updates
+    // apply on the next natural launch). Installer updates (non-web feeds)
+    // still offer Download.
+    if (dl && !info.isWebUpdate && info.downloadUrl) dl.hidden = false;
+    if (rs) rs.hidden = true;
   } else if (kind === 'unavailable') {
     if (t) t.textContent = 'Update check unavailable';
     if (b) b.innerHTML = `<div>Software update only runs in the installed desktop app (running: ${esc(running)}).</div>`;
@@ -457,48 +470,34 @@ export async function manualUpdateCheck(notify) {
     showUpdateCheckModal('current');
     return 'current';
   }
-  let staged = false;
-  let stageReason = '';
-  try {
-    const hasUrl = !!(info.bundleUrl || info.assetsUrl || info.mirrorUrl || info.bundleMirrorUrl);
-    const hasSha = !!(info.bundleSha256 || info.sha256);
-    if (!WEB_LOADER_ENABLED) stageReason = 'loader-off';
-    else if (!info.isWebUpdate) stageReason = 'no-web-update';
-    else if (!hasUrl) stageReason = 'no-url';
-    else if (!hasSha) stageReason = 'no-sha';
-    else if (!stagedBootAllowed()) stageReason = 'gate-closed-' + loaderBackend();
-    else {
-      const r = await stageBundle(info);
-      staged = !!(r && r.ok);
-      if (!staged) stageReason = (r && r.reason) || 'unknown';
+  // v56: zero-friction — stage to disk now (awaited: the user explicitly
+  // asked). The boot gate applies it on the next natural launch. No reload,
+  // no extra launcher, no extra step.
+  try { info._staged = false; } catch {}
+  try { info._stageReason = 'disk-background'; } catch {}
+  if (info.isWebUpdate && WEB_LOADER_ENABLED) {
+    try {
+      const r = await stageBundleToDisk(info);
+      try { info._staged = !!(r && r.ok); } catch {}
+      try { info._stageReason = (r && (r.already ? 'disk-already' : r.ok ? 'disk-staged' : 'disk-' + (r.reason || 'failed'))); } catch {}
+    } catch {
+      try { info._stageReason = 'disk-failed'; } catch {}
     }
-    if (info.isWebUpdate && WEB_LOADER_ENABLED && hasUrl && loaderBackend() === 'browser' && !staged) {
-      info.downloadUrl = info.downloadUrl || info.bundleUrl || info.assetsUrl || info.mirrorUrl;
-    }
-  } catch { if (!stageReason) stageReason = 'exception'; }
-  try { info._staged = staged; } catch {}
-  try { info._stageReason = stageReason; } catch {}
+  }
   try {
     info._stageDetail = 'backend=' + loaderBackend()
       + ' proto=' + String(location.protocol || '?')
       + ' host=' + String(location.hostname || '?')
       + ' NL=' + (neutralinoPresent() ? '1' : '0')
-      + ' gate=' + (stagedBootAllowed() ? '1' : '0')
-      + ' web=' + (info.isWebUpdate ? '1' : '0')
-      + ' urls=' + (((info.mirrorUrl || info.bundleMirrorUrl) ? 1 : 0) + ((info.bundleUrl || info.assetsUrl) ? 1 : 0))
-      + ' sha=' + ((info.bundleSha256 || info.sha256) ? '1' : '0');
+      + ' web=' + (info.isWebUpdate ? '1' : '0');
   } catch {}
   // Modal only — no banner here, so manual checks never stack two popups.
-  // Sync the hidden banner buttons first: the modal's Restart/Download proxy
-  // them, and without this they hold a stale URL (v34 bug: Download fell back
-  // to the homepage instead of the installer).
-  try {
-    const bdl = document.getElementById('updateDownloadBtn');
-    if (bdl && info.downloadUrl) { bdl.hidden = false; bdl.dataset.url = info.downloadUrl; }
-    const brs = document.getElementById('updateRestartBtn');
-    if (brs) brs.hidden = !staged;
-  } catch {}
-  hideUpdateBanner(false); // auto may have popped its banner while staging — modal owns the outcome
+  // v56: the modal is self-contained (close-and-reopen copy for web updates,
+  // installer Download for non-web ones). No Restart anywhere (in-app reloads
+  // wedge the profile).
+  // The hidden banner buttons stay as they were (v34 stale-URL guard is moot
+  // with no in-app staging path left to desync them).
+  hideUpdateBanner(false); // auto may have popped its banner — modal owns the outcome
   showUpdateCheckModal('available', info);
   return 'shown';
 }
@@ -539,23 +538,19 @@ export function initUpdateChecker(notify, hooks) {
     const cp = document.getElementById('updateCopyBtn');
     if (cp) cp.onclick = () => copyReceiptSearch(notify);
     const rsb = document.getElementById('updateRestartBtn');
-    if (rsb && !rsb.dataset.wired) {
-      rsb.dataset.wired = '1';
-      rsb.onclick = () => {
-        // Guarded restart: never strand unsaved work. The app passes isClean
-        // (backed by needsBackupGuard); dirty workspaces get a toast and keep
-        // running — save the project first, then Restart again.
-        let clean = true;
-        try { clean = !lastHooks || !lastHooks.isClean || !!lastHooks.isClean(); }
-        catch { clean = false; }
-        if (!clean) {
+    // Retired since v55 (reloads wedge the profile — updates apply on the
+    // next natural launch). The button stays hidden always; the click is a
+    // safe no-op toast in case an old staged pointer ever surfaces it.
+    if (rsb) {
+      rsb.hidden = true;
+      if (!rsb.dataset.wired) {
+        rsb.dataset.wired = '1';
+        rsb.onclick = () => {
           if (typeof lastNotify === 'function') {
-            try { lastNotify('Save your project first — then press Restart to apply the update.'); } catch {}
+            try { lastNotify('Updates apply by themselves next time you open the app — nothing to press.'); } catch {}
           }
-          return;
-        }
-        try { requestStagedRestart(() => true); } catch {}
-      };
+        };
+      }
     }
     const dlb = document.getElementById('updateDownloadBtn');
     if (dlb && !dlb.dataset.wired) {

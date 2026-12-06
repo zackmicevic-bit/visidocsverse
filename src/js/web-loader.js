@@ -37,10 +37,10 @@ export const WEB_LOADER_ENABLED = true;
 
 // Code version of THIS module copy. The version actually booted is
 // window.__runningWebVersion (set by the swap, else falls back to this).
-export const WEB_VERSION = '1.0.54';
+export const WEB_VERSION = '1.0.56';
 // Baked boot-shell version. ALSO baked into index.html's inline boot script —
 // src/tools/pack-web-assets.mjs fails loud if the two drift apart.
-export const BUNDLED_WEB_VERSION = '1.0.54';
+export const BUNDLED_WEB_VERSION = '1.0.56';
 
 const CUR = 'visidocsverse.web.current.v1';   // {version, sha256} staged-ready pointer
 const BAK = 'visidocsverse.web.backup.v1';    // previous pointer (rollback target)
@@ -256,6 +256,142 @@ export function readCurrentPointer() {
   return lsGet(CUR);
 }
 
+// ---- disk-staged updates (v56: zero-friction, no Safe Launch, no reload) ----
+// The RUNNING app stages the bundle itself in the background: download +
+// verify, then write to %APPDATA%\VisiDocsverse\stage\ via the native
+// filesystem (async — never the wedging synchronous localStorage touch).
+// The boot gate (decideDiskBoot) swaps it in on the NEXT NATURAL launch
+// (the user just closes and reopens normally), first-boot, with no reload —
+// so the reload race that wedged profiles is gone. In-app Check never
+// reloads, never asks for extra steps: the update lands by itself.
+// Failures fall through silently: the app just runs, and the banner says the
+// update will be retried automatically. No localStorage, no IndexedDB —
+// disk only (a slow/failed disk read just boots normally).
+const DISK_STAGE_DIR = 'VisiDocsverse\\stage'; // under %APPDATA%
+const DISK_STAGE_RE = /^bundle-(\d+\.\d+\.\d+(?:\.\d+)?)\.html$/;
+
+async function diskStageDir() {
+  try {
+    if (!neutralinoPresent()) return null;
+    const appData = await Neutralino.os.getEnv('APPDATA');
+    if (!appData) return null;
+    return String(appData).replace(/[\\/]+$/, '') + '\\' + DISK_STAGE_DIR;
+  } catch { return null; }
+}
+
+// Newest valid disk-staged bundle newer than `bundled`, or null. Never touches
+// localStorage (or IndexedDB) — a slow/failed disk read just boots normally.
+export async function decideDiskBoot(bundled) {
+  try {
+    const dir = await diskStageDir();
+    if (!dir) return null;
+    let entries = null;
+    try { entries = await Neutralino.filesystem.readDirectory(dir); }
+    catch { return null; }
+    if (!entries || !entries.length) return null;
+    const cands = [];
+    for (const e of entries) {
+      const nm = (e && e.entry != null) ? String(e.entry) : String(e || '');
+      const m = DISK_STAGE_RE.exec(nm);
+      if (m && isNewerWebVersion(bundled, m[1])) cands.push(m[1]);
+    }
+    if (!cands.length) return null;
+    cands.sort((a, b) => cmpVer(a, b));
+    const ver = cands[cands.length - 1];
+    const base = dir + '\\bundle-' + ver;
+    let html = null, sha = '';
+    try {
+      const buf = await Neutralino.filesystem.readBinaryFile(base + '.html');
+      html = new TextDecoder().decode(buf);
+    } catch { return null; }
+    try {
+      const sbuf = await Neutralino.filesystem.readBinaryFile(base + '.sha256.txt');
+      sha = new TextDecoder().decode(sbuf).trim().toLowerCase().slice(0, 128);
+    } catch { sha = ''; }
+    if (!html || !html.includes('__VDL_BUNDLE__') || !html.includes('VDLBUNDLE ' + ver)) return null;
+    if (/^[0-9a-f]{64}$/.test(sha)) {
+      let ok = false;
+      try { ok = await verifySha256(new TextEncoder().encode(html), sha); } catch { ok = false; }
+      if (!ok) return null;
+    }
+    try { if (window.__swapNote) window.__swapNote('disk-read-ok-' + ver); } catch {}
+    return { version: ver, html, sha256: sha };
+  } catch { return null; }
+}
+
+// Background disk staging (v56: the zero-friction updater). Downloads the
+// bundle (mirror-first, CORS-safe), verifies sha256 + bundle marker, then
+// writes it to %APPDATA%\VisiDocsverse\stage\ via the native filesystem so
+// the NEXT NATURAL launch applies it first-boot with no reload and no user
+// step. Never touches localStorage or IndexedDB (both stay out of the update
+// path entirely — the wedge vector is gone). Never throws; always returns a
+// status object. Best-effort: any failure just means "try again next check".
+export async function stageBundleToDisk(info) {
+  if (!WEB_LOADER_ENABLED) return { ok: false, reason: 'disabled' };
+  if (!neutralinoPresent()) return { ok: false, reason: 'no-native' };
+  const v = info && (info.webVersion || info.latestVersion);
+  const primary = info && (info.bundleUrl || info.assetsUrl);
+  const mirror = info && (info.bundleMirrorUrl || info.mirrorUrl);
+  const urls = [mirror, primary].filter((u) => typeof u === 'string' && /^https:\/\//.test(u));
+  const sha = String((info && (info.bundleSha256 || info.sha256)) || '').toLowerCase();
+  if (!v || !isNewerWebVersion(runningWebVersion(), v)) return { ok: false, reason: 'not-newer' };
+  if (!urls.length) return { ok: false, reason: 'bad-url' };
+  if (!/^[0-9a-f]{64}$/.test(sha)) return { ok: false, reason: 'bad-sha' };
+  let dir = null;
+  try { dir = await diskStageDir(); } catch { dir = null; }
+  if (!dir) return { ok: false, reason: 'no-dir' };
+  const base = dir + '\\bundle-' + v;
+  // Already staged + verified? Skip the download entirely.
+  try {
+    const ebuf = await Neutralino.filesystem.readBinaryFile(base + '.html');
+    const ehtml = new TextDecoder().decode(ebuf);
+    let esha = '';
+    try { esha = new TextDecoder().decode(await Neutralino.filesystem.readBinaryFile(base + '.sha256.txt')).trim().toLowerCase(); } catch { esha = ''; }
+    if (esha === sha && ehtml.includes('__VDL_BUNDLE__') && ehtml.includes('VDLBUNDLE ' + v)) {
+      return { ok: true, version: v, already: true };
+    }
+  } catch {}
+  let bytes = null;
+  try { bytes = await fetchBytes(urls, 120000); }
+  catch (e) { return { ok: false, reason: 'download-failed' }; }
+  if (!(await verifySha256(bytes, sha))) return { ok: false, reason: 'hash-mismatch' };
+  let html = '';
+  try { html = new TextDecoder().decode(bytes); } catch { return { ok: false, reason: 'decode-failed' }; }
+  if (!html.includes('__VDL_BUNDLE__') || !html.includes('VDLBUNDLE ' + v)) return { ok: false, reason: 'not-a-bundle' };
+  try { await Neutralino.filesystem.createDirectory(dir); } catch {}
+  try {
+    const CH = 256 * 1024;
+    if (typeof Neutralino.filesystem.writeBinaryFile === 'function') {
+      await Neutralino.filesystem.writeBinaryFile(base + '.html', bytes.slice(0, Math.min(CH, bytes.length)));
+      if (bytes.length > CH) {
+        if (typeof Neutralino.filesystem.appendBinaryFile !== 'function') {
+          await Neutralino.filesystem.writeBinaryFile(base + '.html', bytes);
+        } else {
+          for (let off = CH; off < bytes.length; off += CH) {
+            await Neutralino.filesystem.appendBinaryFile(base + '.html', bytes.slice(off, off + CH));
+          }
+        }
+      }
+      await Neutralino.filesystem.writeFile(base + '.sha256.txt', sha);
+    } else {
+      return { ok: false, reason: 'no-write-api' };
+    }
+  } catch { return { ok: false, reason: 'write-failed' }; }
+  // Prune older staged bundles (best-effort — never fails the staging).
+  try {
+    const entries = await Neutralino.filesystem.readDirectory(dir);
+    for (const e of entries || []) {
+      const nm = (e && e.entry != null) ? String(e.entry) : String(e || '');
+      const m = DISK_STAGE_RE.exec(nm);
+      if (m && m[1] !== v) {
+        try { await Neutralino.filesystem.removeFile(dir + '\\' + nm); } catch {}
+        try { await Neutralino.filesystem.removeFile(dir + '\\bundle-' + m[1] + '.sha256.txt'); } catch {}
+      }
+    }
+  } catch {}
+  return { ok: true, version: v };
+}
+
 // The version actually running: the swap sets the override, else this copy.
 export function runningWebVersion() {
   try { if (window.__runningWebVersion) return String(window.__runningWebVersion); } catch {}
@@ -325,6 +461,25 @@ export async function bootStaged(decision) {
   try { window.__stagedBoot = null; } catch {}
   const fail = (msg, detail) => {
     try { if (window.__swapNote) window.__swapNote('failed-' + msg); } catch {}
+    // No auto-reload anywhere in this path (reloads race the store flush and
+    // wedge the profile — the field lesson). A failed disk-staged bundle is
+    // removed via the native filesystem so the next launch boots clean, and
+    // the box tells the user to close and reopen. The shell underneath stays
+    // untouched.
+    try {
+      if (neutralinoPresent() && decision && decision.version) {
+        (async () => {
+          try {
+            const appData = await Neutralino.os.getEnv('APPDATA');
+            const dir = String(appData || '').replace(/[\\/]+$/, '') + '\\' + 'VisiDocsverse\\stage';
+            const bad = dir + '\\bundle-' + decision.version + '.html';
+            try { await Neutralino.filesystem.removeFile(bad); } catch {
+              try { await Neutralino.filesystem.writeFile(dir + '\\bundle-' + decision.version + '.html.BAD', 'rejected ' + msg); } catch {}
+            }
+          } catch {}
+        })().catch(() => {});
+      }
+    } catch {}
     try {
       let d = document.getElementById('stagedBootErr');
       if (!d) {
@@ -333,9 +488,8 @@ export async function bootStaged(decision) {
         d.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0d1117;color:#dbe4f5;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;font:13px/1.6 system-ui,sans-serif;padding:24px;text-align:center;white-space:pre-wrap;';
         document.body.appendChild(d);
       }
-      d.textContent = 'Staged update could not start (' + msg + '). Your documents are safe — reloading the current version in a few seconds.\n';
+      d.textContent = 'Staged update ' + ((decision && decision.version) || '') + ' could not start (' + msg + '). Your documents are safe — close the app and open it again to boot the current version.\n';
       if (detail) { const p = document.createElement('div'); p.style.opacity = '.6'; p.textContent = String(detail).slice(0, 200); d.appendChild(p); }
-      setTimeout(() => { try { location.reload(); } catch {} }, 4000);
     } catch {}
     return { ok: false, reason: msg };
   };
@@ -344,35 +498,50 @@ export async function bootStaged(decision) {
     if (!stagedBootAllowed()) return fail('not-allowed-here');
     // Hang-proofing (field lesson 2026-12-06: frozen shells with zero boxes,
     // plain Tips, pill at boot:module — a hang BEFORE any fail() path runs).
-    // Every risky await below races a timeout into a LOUD fail (which reverts
-    // and reloads), and the BOOT marker is written BEFORE the risky section so
-    // even a hard hang counts toward the 3-strike crash-guard revert instead
-    // of bricking every future boot identically.
+    // Every risky await below races a timeout into a LOUD fail (no reload —
+    // the box names the stage; the fix is close-and-reopen).
     const timed = (p, ms, label) => Promise.race([
       Promise.resolve(p),
       new Promise((_, rej) => setTimeout(() => rej(new Error(label + '-timeout')), ms)),
     ]);
-    // Consecutive-attempt counting FIRST (before the risky read): a bundle
-    // whose read/swap hangs must still count, or every future boot bricks
-    // identically with the crash guard never tripping. decideBoot reverts
-    // at 3 attempts with no last-good.
-    try {
-      const prev = lsGet(BOOT);
-      var attempts = (prev && prev.version === decision.version) ? ((prev.attempts || 1) + 1) : 1;
-    } catch { var attempts = 1; }
-    try { lsSet(BOOT, { version: decision.version, token: Math.random().toString(36).slice(2), at: Date.now(), attempts }); } catch {}
-    const rec = await timed(bundleGet(decision.version), 8000, 'staged-read').catch(() => null);
-    if (!rec || typeof rec.html !== 'string' || !rec.html) return fail('staged-missing');
-    if (decision.sha256) {
-      const bytes = new TextEncoder().encode(rec.html);
-      let ok = false;
-      try { ok = await timed(verifySha256(bytes, decision.sha256), 8000, 'staged-sha'); } catch { ok = false; }
-      if (!ok) return fail('hash-mismatch');
+    // Disk path: the gate already read + verified the bytes (decideDiskBoot)
+    // and no localStorage marker is written (any synchronous store touch here
+    // risks the wedge on the very boot we are trying to save). The legacy IDB
+    // path below only runs for pre-v56 localStorage pointers, which v56 no
+    // longer writes — kept harmlessly so old staged pointers drain instead of
+    // stranding.
+    let rec = null;
+    if (decision.html && typeof decision.html === 'string') {
+      rec = { html: decision.html };
+      if (decision.sha256) {
+        const bytes = new TextEncoder().encode(rec.html);
+        let ok = false;
+        try { ok = await timed(verifySha256(bytes, decision.sha256), 8000, 'staged-sha'); } catch { ok = false; }
+        if (!ok) return fail('hash-mismatch');
+      }
+    } else {
+      // Consecutive-attempt counting FIRST (before the risky read): a bundle
+      // whose read/swap hangs must still count, or every future boot bricks
+      // identically with the crash guard never tripping. decideBoot reverts
+      // at 3 attempts with no last-good.
+      try {
+        const prev = lsGet(BOOT);
+        var attempts = (prev && prev.version === decision.version) ? ((prev.attempts || 1) + 1) : 1;
+      } catch { var attempts = 1; }
+      try { lsSet(BOOT, { version: decision.version, token: Math.random().toString(36).slice(2), at: Date.now(), attempts }); } catch {}
+      rec = await timed(bundleGet(decision.version), 8000, 'staged-read').catch(() => null);
+      if (!rec || typeof rec.html !== 'string' || !rec.html) return fail('staged-missing');
+      if (decision.sha256) {
+        const bytes = new TextEncoder().encode(rec.html);
+        let ok = false;
+        try { ok = await timed(verifySha256(bytes, decision.sha256), 8000, 'staged-sha'); } catch { ok = false; }
+        if (!ok) return fail('hash-mismatch');
+      }
     }
     if (!rec.html.includes('__VDL_BUNDLE__')) return fail('not-a-bundle');
     try { if (window.__swapNote) window.__swapNote('read-ok-' + decision.version); } catch {}
     const shell = loaderBackend();
-    try { if (window.__swapNote) window.__swapNote('boot-marker-ok-' + attempts); } catch {}
+    try { if (window.__swapNote) window.__swapNote((typeof attempts === 'number' ? 'boot-marker-ok-' + attempts : 'disk-swap-ok-' + decision.version)); } catch {}
     // Split the bundle (pack-web-assets.mjs composition: single <style>,
     // then <body> DOM up to the VDLBUNDLE marker, then one module script).
     // Searches run in document order so CSS text can never confuse them.
@@ -559,7 +728,9 @@ try {
     running: () => runningWebVersion(),
     verify: (bytes, hex) => verifySha256(bytes, hex),
     stage: (info) => stageBundle(info),
+    stageDisk: (info) => stageBundleToDisk(info),
     decide: (b) => decideBoot(b || BUNDLED_WEB_VERSION),
+    decideDisk: () => decideDiskBoot(BUNDLED_WEB_VERSION),
     ok: () => markBootOk(),
   };
 } catch {}

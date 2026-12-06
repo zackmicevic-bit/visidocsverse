@@ -99,41 +99,33 @@ import { initUpdateChecker, checkForUpdates, manualUpdateCheck, showUpdateBanner
 import { trialStatus, trialEndDate, TRIAL_DAYS } from './trial.js';
 import { origPut, origGet, origKeys, origDelete } from './origstore.js';
 import { diskUsable, diskVaultDir, diskPut, diskGetBlob, diskDelete, diskListKeys, diskVaultLabel } from './diskvault.js';
-import { decideBoot, BUNDLED_WEB_VERSION, markBootOk, requestStagedRestart, runningWebVersion, loaderBackend, readCurrentPointer, shellIndexUrl } from './web-loader.js';
+import { decideDiskBoot, BUNDLED_WEB_VERSION, markBootOk, runningWebVersion, loaderBackend } from './web-loader.js';
 
-// Staged-boot gate (OTA): when a staged bundle is newer than the version
-// actually running here, flag it and abort BEFORE any bridge listener
-// registration — the swapper module tag at the end of index.html
-// applies the staged bundle in place next (v44: same-document CSS + DOM +
-// module swap — no navigation, so the one-time Neutralino token stays valid
-// and the swapped-in module's init is the first and only init),
-// and a stale second boot would double-register guards (data loss). The
-// STAGED-BOOT error is filtered from the boot overlay in index.html.
+// Disk-staged boot gate (v56: zero-friction OTA, no reload, no localStorage).
+// The running app stages the bundle itself to %APPDATA%\VisiDocsverse\stage\
+// in the background; decideDiskBoot reads + verifies it via the native
+// filesystem (async — never the wedging synchronous store touch). When a
+// newer bundle is on disk, flag it and abort BEFORE any bridge listener registration — the
+// swapper module tag at the end of index.html applies it in place next
+// (same-document CSS + DOM + module swap, so the one-time Neutralino token
+// stays valid and the swapped-in module's init is the first and only init).
+// The STAGED-BOOT error is filtered from the boot overlay in index.html.
 // Running-version aware: inside an already swapped boot
-// (__runningWebVersion stamped into the blob document) this is a no-op.
-// Blob-homedocuments (v42+ swaps) whose pointer just reverted under them
-// (crash-loop guard fired with nothing newer) navigate back to the shell
-// instead of re-running — a blob: URL can never reload itself.
-try {
-  var __curBeforeDecide = null;
-  try { __curBeforeDecide = (readCurrentPointer() || {}).version || null; } catch (e) {}
-  var __stagedDecision = decideBoot((() => { try { return window.__runningWebVersion || BUNDLED_WEB_VERSION; } catch (e) { return BUNDLED_WEB_VERSION; } })());
-  if (__stagedDecision) {
-    try { window.__stagedBoot = __stagedDecision; } catch (e) {}
-    try { if (window.__swapNote) window.__swapNote('gate-staged-' + __stagedDecision.version); } catch (e) {}
-    throw new Error('STAGED-BOOT: staged bundle ' + __stagedDecision.version + ' takes over');
-  }
+// (__runningWebVersion stamped) this is a no-op. Failures fall through to a
+// normal shell boot (no boxes, no reload — decideDiskBoot only resolves a
+// fully verified bundle, anything else is null).
+const __diskBooted = await (async () => {
   try {
-    if (String((() => { try { return location.protocol; } catch (e) { return ''; } })() || '') === 'blob:') {
-      let __curNow = null;
-      try { __curNow = (readCurrentPointer() || {}).version || null; } catch (e) {}
-      if (__curNow !== __curBeforeDecide) {
-        try { location.href = shellIndexUrl(); } catch (e) {}
-        throw new Error('BLOB-HOME: pointer reverted, returning to shell');
-      }
+    if (window.__runningWebVersion) return false;
+    const d = await decideDiskBoot(BUNDLED_WEB_VERSION);
+    if (d) {
+      try { window.__stagedBoot = d; } catch (e) {}
+      try { if (window.__swapNote) window.__swapNote('gate-disk-' + d.version); } catch (e) {}
+      throw new Error('STAGED-BOOT: disk bundle ' + d.version + ' takes over');
     }
   } catch (e) { if (e && /STAGED-BOOT/.test(String((e && e.message) || ''))) throw e; }
-} catch (e) { if (e && /STAGED-BOOT/.test(String((e && e.message) || ''))) throw e; }
+  return true;
+})();
 
 // Neutralino desktop shell: init the client API, then handle the window's X
 // button with an OS-level save guard. Requires in neutralino.config.json:
@@ -14406,7 +14398,7 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
     if (!f) return;
     await absorbMasterIntoCanvas(f);
   };
-            window.__visidocsverse = { get uni() { return uni; }, get unis() { return unis; }, get thematicThemes() { return thematicThemes; }, ren, vault, rebuild, rebuildAllTabs, entangleSync, renderTabs, switchCanvas, closeCanvas, removeFromCanvas, deleteEverywhere, removeAllFromCanvas, removeIdsFromCanvas, removeUniverseFromCanvas, toggleAssoc: (...a) => vault.toggleAssoc(...a), confirmDlg, infoDlg, openPickModal, setLog, syncIntakeLog, openSrcPop, closeSrcPop, srcSection, buildBackupObject, applyBackupObject, mergeBackupObject, looksLikeBackup, countBackupDocs, collectHandoffData, renderHandoffText, openHandoffModal, setNotes, renderNotesPane, restoreMasterFromFile, absorbMasterIntoCanvas, ingestFiles, getDropFiles, nativeFolderImport, readFileAsText, intakeAllowed, cleanName, deleteTag, deleteTagEverywhere, mergeTags, renameTag, renameTagConfirm, openTagRenameEditor, openTagPop, closeTagPop, openHowStart, closeHowStart, downloadUserManual, showCloseGuardPane, hideCloseGuardPane, needsBackupGuard, markBackupDirty, exitAppNow, showAssoc, hideAssoc, showAssocAll, clearAssoc, focusAssocDoc, toggleSnapCenter, get snapCenter() { return snapCenter; }, saveAllProjects, lastLoadError: null, lastLoadInfo: null, get activeId() { return activeId; }, defocusSun, getNote, saveNote, deleteNote, getThematicWhole, wholeVisidocsverseDocs, get thematicWhole() { return thematicWhole; }, get wholeThemes() { return wholeThemes; }, get helpTexts() { return { ...helpTexts }; }, openHelpEditor, helpEditAllowed, DEFAULT_HELP, eula: { accepted: () => eulaAccepted(), show: () => showEulaModal() }, update: { version: APP_VERSION, gate: () => needsUpdateCheck(), check: (n) => checkForUpdates(n || toast), show: (info, n) => showUpdateBanner(info, n || toast), hide: (r) => hideUpdateBanner(r !== false), webVersion: WEB_VERSION, running: () => runningWebVersion(), backend: () => loaderBackend(), restart: () => requestStagedRestart(() => { try { return !needsBackupGuard(); } catch (e) { return true; } }) }, get lastSeed() { return lastSeedCount; }, license: { verify: (t) => verifyLicenseKey(t), gate: () => needsLicenseGate(), show: (note) => showLicenseModal(note), dodoStartup: () => verifyLicenseOnStartup(), dodoActivate: (k, n) => activateLicenseKey(k, n), dodoDeactivate: () => deactivateLicenseRemote(), trial: { status: () => trialStatus(), endDate: (s) => trialEndDate(s), days: TRIAL_DAYS, readonly: () => isTrialReadOnly(), paywall: () => openTrialPaywall(), subscribe: () => openSubscribePage(), expiredModal: (st) => showTrialExpiredModal(st) } } };
+            window.__visidocsverse = { get uni() { return uni; }, get unis() { return unis; }, get thematicThemes() { return thematicThemes; }, ren, vault, rebuild, rebuildAllTabs, entangleSync, renderTabs, switchCanvas, closeCanvas, removeFromCanvas, deleteEverywhere, removeAllFromCanvas, removeIdsFromCanvas, removeUniverseFromCanvas, toggleAssoc: (...a) => vault.toggleAssoc(...a), confirmDlg, infoDlg, openPickModal, setLog, syncIntakeLog, openSrcPop, closeSrcPop, srcSection, buildBackupObject, applyBackupObject, mergeBackupObject, looksLikeBackup, countBackupDocs, collectHandoffData, renderHandoffText, openHandoffModal, setNotes, renderNotesPane, restoreMasterFromFile, absorbMasterIntoCanvas, ingestFiles, getDropFiles, nativeFolderImport, readFileAsText, intakeAllowed, cleanName, deleteTag, deleteTagEverywhere, mergeTags, renameTag, renameTagConfirm, openTagRenameEditor, openTagPop, closeTagPop, openHowStart, closeHowStart, downloadUserManual, showCloseGuardPane, hideCloseGuardPane, needsBackupGuard, markBackupDirty, exitAppNow, showAssoc, hideAssoc, showAssocAll, clearAssoc, focusAssocDoc, toggleSnapCenter, get snapCenter() { return snapCenter; }, saveAllProjects, lastLoadError: null, lastLoadInfo: null, get activeId() { return activeId; }, defocusSun, getNote, saveNote, deleteNote, getThematicWhole, wholeVisidocsverseDocs, get thematicWhole() { return thematicWhole; }, get wholeThemes() { return wholeThemes; }, get helpTexts() { return { ...helpTexts }; }, openHelpEditor, helpEditAllowed, DEFAULT_HELP, eula: { accepted: () => eulaAccepted(), show: () => showEulaModal() }, update: { version: APP_VERSION, gate: () => needsUpdateCheck(), check: (n) => checkForUpdates(n || toast), show: (info, n) => showUpdateBanner(info, n || toast), hide: (r) => hideUpdateBanner(r !== false), webVersion: WEB_VERSION, running: () => runningWebVersion(), backend: () => loaderBackend(), restart: () => { try { toast('Updates apply by themselves next time you open the app — nothing to press.'); } catch (e) {} } }, get lastSeed() { return lastSeedCount; }, license: { verify: (t) => verifyLicenseKey(t), gate: () => needsLicenseGate(), show: (note) => showLicenseModal(note), dodoStartup: () => verifyLicenseOnStartup(), dodoActivate: (k, n) => activateLicenseKey(k, n), dodoDeactivate: () => deactivateLicenseRemote(), trial: { status: () => trialStatus(), endDate: (s) => trialEndDate(s), days: TRIAL_DAYS, readonly: () => isTrialReadOnly(), paywall: () => openTrialPaywall(), subscribe: () => openSubscribePage(), expiredModal: (st) => showTrialExpiredModal(st) } } };
     try { Object.assign(window.__visidocsverse, { docApaInfo, docApaText, docApaHtml, copyApaCite, apaSentenceCase, apaTitleCaseJournal, apaAuthorText, mediaKind, hydrateMedia, fileTypeKey, notesImageDrop, deleteNoteEntry, setNotes, closeNotesPane, renderNotesPane, openNotePop, closeNotePop, openNoteEditor, closeNoteEditor, resolveCiteMeta, origPut, origGet, get notesOpen() { return notesOpen; }, get notesDocId() { return notesDocId; }, get shownId() { return shownId; }, get paneId() { return paneId; } }); } catch {} // notes/APA handles for scripted checks
   try { Object.assign(window.__visidocsverse, { diskUsable, diskVaultDir, diskVaultLabel, diskPut, diskGetBlob, diskListKeys, migrateIdbOriginalsToDisk, origBlob, purgeImages }); } catch {} // disk-vault handles for scripted checks
   window.addEventListener('resize', () => ren.resize());
