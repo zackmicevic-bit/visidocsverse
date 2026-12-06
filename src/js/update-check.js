@@ -44,7 +44,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, runningWebVersion, stageBundleToDisk } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.61';
+export const APP_VERSION = '1.0.62';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -253,24 +253,28 @@ export function showUpdateBanner(info, notify, opts) {
   // v56: zero-friction — web updates download themselves in the background
   // and apply on the next natural launch. No extra launcher, no Restart, no
   // extra step: just close and reopen when convenient.
+  // v62: simplified — one title line, one instruction, one button. The old
+  // banner said "close and reopen" three times (title + notes + footer) plus
+  // a receipt button with nothing to do with updating.
   if (t) t.textContent = (info.isWebUpdate && WEB_LOADER_ENABLED)
-    ? (staged
-      ? `Visi|Docsverse ${info.latestVersion} downloaded — close and reopen to use it (you have ${running})`
-      : `Visi|Docsverse ${info.latestVersion} is ready — it will apply next time you open the app (you have ${running})`)
+    ? `Visi|Docsverse ${info.latestVersion} is ready (you have ${running})`
     : `Visi|Docsverse ${info.latestVersion} is available (you have ${running})`;
   const n = document.getElementById('updateNotes');
   if (n) {
-    const bits = [];
-    if (info.releaseDate) bits.push(`<div class="upb-date">Released ${esc(info.releaseDate)}</div>`);
-    if (info.releaseNotes && info.releaseNotes.length) {
-      bits.push('<ul>' + info.releaseNotes.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>');
-    }
     if (info.isWebUpdate && WEB_LOADER_ENABLED) {
-      bits.push(staged
-        ? '<div class="upb-date">The update is already on this machine — just close the app and open it again when convenient. Nothing to download, nothing to reinstall.</div>'
-        : '<div class="upb-date">Downloading in the background — you can keep working. It applies by itself next time you open the app.</div>');
+      n.innerHTML = staged
+        ? '<div>Close the app and open it again — that\u2019s all. The update is already downloaded and applies by itself. Nothing to install.</div>'
+        : '<div>Downloading now — keep working. It applies by itself next time you open the app.</div>';
+    } else if (info.releaseDate || (info.releaseNotes && info.releaseNotes.length)) {
+      const bits = [];
+      if (info.releaseDate) bits.push(`<div class="upb-date">Released ${esc(info.releaseDate)}</div>`);
+      if (info.releaseNotes && info.releaseNotes.length) {
+        bits.push('<ul>' + info.releaseNotes.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>');
+      }
+      n.innerHTML = bits.join('') || '<div class="upb-date">A newer version is ready.</div>';
+    } else {
+      n.innerHTML = '<div class="upb-date">A newer version is ready.</div>';
     }
-    n.innerHTML = bits.join('') || '<div class="upb-date">A newer version is ready.</div>';
   }
   const dl = document.getElementById('updateDownloadBtn');
   // v56: web updates never offer the installer Download (pinned Setup would be
@@ -281,9 +285,19 @@ export function showUpdateBanner(info, notify, opts) {
   }
   const rs = document.getElementById('updateRestartBtn');
   if (rs) rs.hidden = true; // retired since v55 — reloads wedge the profile; updates apply on next natural launch
+  // v62: web updates get one button (Later). The receipt search lives with
+  // licensing, not updating — it only confused the popup.
+  const cp = document.getElementById('updateCopyBtn');
+  if (cp) cp.hidden = !!(info.isWebUpdate && WEB_LOADER_ENABLED);
+  // v62: the static footer hint repeats the one-line instruction above for
+  // web updates — hide it there so the popup says it once.
+  try {
+    const hint = b.querySelector('.upb-hint');
+    if (hint) hint.hidden = !!(info.isWebUpdate && WEB_LOADER_ENABLED);
+  } catch {}
   b.hidden = false;
   placeUpdateBanner();
-  if (typeof notify === 'function') { try { notify(`Visi|Docsverse ${info.latestVersion} is ready — it will apply next time you open the app`); } catch {} }
+  if (typeof notify === 'function') { try { notify(`Visi|Docsverse ${info.latestVersion} is ready — close the app and open it again`); } catch {} }
 }
 
 export function hideUpdateBanner(record) {
