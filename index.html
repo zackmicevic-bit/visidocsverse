@@ -364,7 +364,55 @@ import('./src/js/web-loader.js').then(function (m) {
     try { d = window.__stagedBoot || null; window.__stagedBoot = null; } catch (e) {}
     if (d && m && typeof m.bootStaged === 'function') {
       try { if (window.__swapNote) window.__swapNote('swap-start-' + d.version); } catch (e) {}
-      return m.bootStaged(d);
+      // Hang watchdog (field lesson 2026-12-06): if the swap neither settles
+      // nor fails loudly within 12s, say so on screen with the last phase and
+      // offer the shell instead of a painted-but-dead document. A separate
+      // timer thread watches the promise — a silent hang can no longer pass
+      // as a freeze with zero diagnostics.
+      try {
+        window.__swapDone = false;
+        setTimeout(function () {
+          try {
+            if (window.__swapDone) return;
+            var ph = '';
+            try { ph = String(window.__swapPhase || ''); } catch (x) {}
+            var w = document.getElementById('swapWatch');
+            if (!w) {
+              w = document.createElement('div');
+              w.id = 'swapWatch';
+              w.style.cssText = 'position:fixed;inset:0;z-index:99997;background:#0d1117;color:#ffe1a0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;font:13px/1.6 system-ui,sans-serif;padding:24px;text-align:center;white-space:pre-wrap;';
+              document.body.appendChild(w);
+            }
+            w.innerHTML = '';
+            var t1 = document.createElement('div');
+            t1.textContent = 'Update is taking too long (stuck at: ' + (ph || 'starting') + '). Your documents are safe.';
+            w.appendChild(t1);
+            var b = document.createElement('button');
+            b.textContent = 'Start current version instead';
+            b.style.cssText = 'padding:10px 22px;border-radius:10px;border:1px solid #ffce6b;background:#1a1408;color:#ffe1a0;font:600 13px system-ui;cursor:pointer;';
+            b.onclick = function () {
+              try {
+                var keep = null;
+                try { keep = JSON.parse(localStorage.getItem('visidocsverse.web.current.v1') || 'null'); } catch (x) {}
+                try { if (keep) localStorage.setItem('visidocsverse.web.backup.v1', JSON.stringify(keep)); } catch (x) {}
+                try { localStorage.removeItem('visidocsverse.web.current.v1'); } catch (x) {}
+                try { localStorage.removeItem('visidocsverse.web.booting.v1'); } catch (x) {}
+              } catch (x) {}
+              try { location.reload(); } catch (x) {}
+            };
+            w.appendChild(b);
+          } catch (x) {}
+        }, 12000);
+      } catch (e) {}
+      return m.bootStaged(d).then(function (r) {
+        try { window.__swapDone = true; } catch (x) {}
+        var w2 = null;
+        try { w2 = document.getElementById('swapWatch'); if (w2) w2.remove(); } catch (x) {}
+        return r;
+      }, function (e) {
+        try { window.__swapDone = true; } catch (x) {}
+        throw e;
+      });
     }
     try { if (window.__swapNote) window.__swapNote('swap-nothing-staged'); } catch (e) {}
   } catch (e) {

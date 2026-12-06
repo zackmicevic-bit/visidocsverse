@@ -17,6 +17,7 @@ function bootStage(s) {
   // Visible boot pill (v40): desktop shells have no devtools, so the current
   // boot step is painted bottom-left — a screenshot of a stuck app names the
   // exact step that never finished. Removed a few seconds after boot.
+  // Version-stamped (v50): proves WHICH build's module is running.
   try {
     let p = document.getElementById('bootPill');
     if (!p) {
@@ -25,7 +26,9 @@ function bootStage(s) {
       p.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:89999;pointer-events:none;background:rgba(10,14,24,.88);color:#9cc2ff;border:1px solid rgba(120,150,200,.45);border-radius:8px;padding:4px 10px;font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;';
       document.body.appendChild(p);
     }
-    p.textContent = '◌ boot:' + s;
+    let v = '';
+    try { v = String(window.__runningWebVersion || BUNDLED_WEB_VERSION || ''); } catch (e) {}
+    p.textContent = '◌ boot:' + s + (v ? '·' + v : '');
   } catch (e) {}
 }
 function bootPillDone() {
@@ -318,6 +321,11 @@ function exitAppNow() {
 // exit with a clean backup (or an explicit close-without-saving), so killing
 // can never lose work. If even the kill leaves us alive (dead bridge), the
 // failure is LOUD — pane back with the reason — never a dead-looking X.
+// CORRUPTION NOTE: killing the process can strand the WebView profile store
+// mid-flush, and the next boot then wedges before any UI (pill frozen at
+// boot:module, dead buttons, zero diagnostics — the page cannot self-repair
+// a storage wedge). So the kill is a last resort with a long flush grace,
+// and the installer ships Repair-VisiDocsVerse.bat as the external recovery.
 function neutralinoExitLadder() {
   try { Promise.resolve(Neutralino.app.exit()).catch(() => {}); } catch {}
   setTimeout(() => {
@@ -10166,9 +10174,27 @@ async function boot() {
   // endpoint when the cache is stale) shows the Activate modal (with a
   // "Not now" deferred option) before any of the main interface is built.
   try { clearDevLicenseCaches(); } catch {}
-  try { if (!(await ensureEulaAccepted())) return; } catch { return; }
+  // Named gate sub-steps (v50): each await races a 30s timeout into a LOUD
+  // failure. Field lesson 2026-12-06: a silent pre-gates stall (pill frozen,
+  // dead buttons, zero boxes) is undebuggable — the pill now names the exact
+  // gate, and a hung gate paints its own diagnosis instead of freezing.
+  const gateRace = (p, ms, label) => Promise.race([
+    Promise.resolve(p),
+    new Promise((_, rej) => setTimeout(() => rej(new Error(label + '-timeout')), ms)),
+  ]);
+  try { bootStage('eula'); } catch {}
+  try {
+    if (!(await gateRace(ensureEulaAccepted(), 30000, 'eula'))) return;
+  } catch (e) {
+    try { window.__reportBootError && window.__reportBootError('EULA gate: ' + ((e && e.message) || e)); } catch {}
+    return;
+  }
   let licensed = false;
-  try { licensed = await ensureLicensed(); } catch { return; }
+  try { bootStage('license'); } catch {}
+  try { licensed = await gateRace(ensureLicensed(), 45000, 'license'); } catch (e) {
+    try { window.__reportBootError && window.__reportBootError('License gate: ' + ((e && e.message) || e)); } catch {}
+    return;
+  }
   // Deferred activation ("Not now"): exit at once with no save guard — there
   // is nothing to save pre-boot, and the Activate modal reappears on next
   // launch so the key can be entered then.

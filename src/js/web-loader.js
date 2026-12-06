@@ -37,10 +37,10 @@ export const WEB_LOADER_ENABLED = true;
 
 // Code version of THIS module copy. The version actually booted is
 // window.__runningWebVersion (set by the swap, else falls back to this).
-export const WEB_VERSION = '1.0.49';
+export const WEB_VERSION = '1.0.50';
 // Baked boot-shell version. ALSO baked into index.html's inline boot script —
 // src/tools/pack-web-assets.mjs fails loud if the two drift apart.
-export const BUNDLED_WEB_VERSION = '1.0.49';
+export const BUNDLED_WEB_VERSION = '1.0.50';
 
 const CUR = 'visidocsverse.web.current.v1';   // {version, sha256} staged-ready pointer
 const BAK = 'visidocsverse.web.backup.v1';    // previous pointer (rollback target)
@@ -342,23 +342,37 @@ export async function bootStaged(decision) {
   try {
     if (!decision || !decision.version) return fail('no-decision');
     if (!stagedBootAllowed()) return fail('not-allowed-here');
-    const rec = await bundleGet(decision.version).catch(() => null);
+    // Hang-proofing (field lesson 2026-12-06: frozen shells with zero boxes,
+    // plain Tips, pill at boot:module — a hang BEFORE any fail() path runs).
+    // Every risky await below races a timeout into a LOUD fail (which reverts
+    // and reloads), and the BOOT marker is written BEFORE the risky section so
+    // even a hard hang counts toward the 3-strike crash-guard revert instead
+    // of bricking every future boot identically.
+    const timed = (p, ms, label) => Promise.race([
+      Promise.resolve(p),
+      new Promise((_, rej) => setTimeout(() => rej(new Error(label + '-timeout')), ms)),
+    ]);
+    // Consecutive-attempt counting FIRST (before the risky read): a bundle
+    // whose read/swap hangs must still count, or every future boot bricks
+    // identically with the crash guard never tripping. decideBoot reverts
+    // at 3 attempts with no last-good.
+    try {
+      const prev = lsGet(BOOT);
+      var attempts = (prev && prev.version === decision.version) ? ((prev.attempts || 1) + 1) : 1;
+    } catch { var attempts = 1; }
+    try { lsSet(BOOT, { version: decision.version, token: Math.random().toString(36).slice(2), at: Date.now(), attempts }); } catch {}
+    const rec = await timed(bundleGet(decision.version), 8000, 'staged-read').catch(() => null);
     if (!rec || typeof rec.html !== 'string' || !rec.html) return fail('staged-missing');
     if (decision.sha256) {
       const bytes = new TextEncoder().encode(rec.html);
-      if (!(await verifySha256(bytes, decision.sha256))) return fail('hash-mismatch');
+      let ok = false;
+      try { ok = await timed(verifySha256(bytes, decision.sha256), 8000, 'staged-sha'); } catch { ok = false; }
+      if (!ok) return fail('hash-mismatch');
     }
     if (!rec.html.includes('__VDL_BUNDLE__')) return fail('not-a-bundle');
     try { if (window.__swapNote) window.__swapNote('read-ok-' + decision.version); } catch {}
     const shell = loaderBackend();
-    // Consecutive-attempt counting: a crash-looping bundle swaps again on
-    // each load and bumps this; decideBoot reverts at 3 with no last-good.
-    let attempts = 1;
-    try {
-      const prev = lsGet(BOOT);
-      if (prev && prev.version === decision.version) attempts = (prev.attempts || 1) + 1;
-    } catch {}
-    try { lsSet(BOOT, { version: decision.version, token: Math.random().toString(36).slice(2), at: Date.now(), attempts }); } catch {}
+    try { if (window.__swapNote) window.__swapNote('boot-marker-ok-' + attempts); } catch {}
     // Split the bundle (pack-web-assets.mjs composition: single <style>,
     // then <body> DOM up to the VDLBUNDLE marker, then one module script).
     // Searches run in document order so CSS text can never confuse them.
