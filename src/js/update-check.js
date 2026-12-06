@@ -41,7 +41,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, stagedBootAllowed, stageBundle, requestStagedRestart, runningWebVersion } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.31';
+export const APP_VERSION = '1.0.32';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -76,6 +76,13 @@ const MAX_NOTE_LEN = 280;
 
 // True only inside a real install (desktop shell). The web preview always
 // returns false, so it can never phone home from the browser listing page.
+// NOTE: file: is DELIBERATELY excluded. A downloaded bundle-*.html opened
+// directly (double-click → file://) is a detached copy, not the app: its
+// page-relative engines are missing, its storage is a different origin, and
+// it can never stage. Letting it check the feed produces exactly the
+// confusing sight of an "update available" with no working Restart. The real
+// Neutralino shell always serves over http://localhost, so file: excludes
+// nothing legitimate.
 export function needsUpdateCheck() {
   try {
     if (window.__TAURI__ || window.__TAURI_INTERNALS__ || window.__TAURI_METADATA__) return true;
@@ -83,7 +90,7 @@ export function needsUpdateCheck() {
     // checker silently skips itself and no banner can ever appear there.
     if (neutralinoPresent()) return true;
     const p = String(location.protocol || '').toLowerCase();
-    if (p === 'file:' || p === 'tauri:' || p === 'wry:' || p === 'app:') return true;
+    if (p === 'tauri:' || p === 'wry:' || p === 'app:') return true;
     if (/tauri\.localhost$/i.test(location.hostname || '')) return true;
   } catch { /* default to no check */ }
   return false;
@@ -340,12 +347,17 @@ export function showUpdateCheckModal(kind, info, detail) {
       const bits = [];
       bits.push(`<div>You have ${esc(running)}.</div>`);
       const sreason = (info && info._stageReason) || '';
+      const sdetail = (info && info._stageDetail) || '';
       if (staged) {
         bits.push('<div class="ucm-ver">Press Restart to apply it — no reinstall.</div>');
       } else {
         bits.push('<div class="ucm-ver">The quick update didn\'t work'
           + (sreason ? ' (staging: ' + esc(sreason) + ')' : '')
           + ' — press Download instead.</div>');
+        // Shell-side facts for diagnosis (/backend/protocol/bridge/gate/inputs).
+        // Decisive when staging fails: it tells whether the app is even in a
+        // state that can stage (installed shell) or a detached copy that can't.
+        if (sdetail) bits.push('<div class="ucm-ver">Details: ' + esc(sdetail) + '</div>');
       }
       b.innerHTML = bits.join('');
     }
@@ -412,6 +424,16 @@ export async function manualUpdateCheck(notify) {
   } catch {}
   try { info._staged = staged; } catch {}
   try { info._stageReason = stageReason; } catch {}
+  try {
+    info._stageDetail = 'backend=' + loaderBackend()
+      + ' proto=' + String(location.protocol || '?')
+      + ' host=' + String(location.hostname || '?')
+      + ' NL=' + (neutralinoPresent() ? '1' : '0')
+      + ' gate=' + (stagedBootAllowed() ? '1' : '0')
+      + ' web=' + (info.isWebUpdate ? '1' : '0')
+      + ' urls=' + ((info.mirrorUrl ? 1 : 0) + (info.bundleUrl ? 1 : 0))
+      + ' sha=' + (info.bundleSha256 ? '1' : '0');
+  } catch {}
   // Modal only — no banner here, so manual checks never stack two popups.
   // (The modal's Restart/Download proxy the banner's buttons, which work
   // while the banner stays hidden.)
