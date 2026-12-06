@@ -37,10 +37,10 @@ export const WEB_LOADER_ENABLED = true;
 
 // Code version of THIS module copy. The version actually booted is
 // window.__runningWebVersion (set by the swap, else falls back to this).
-export const WEB_VERSION = '1.0.58';
+export const WEB_VERSION = '1.0.59';
 // Baked boot-shell version. ALSO baked into index.html's inline boot script —
 // src/tools/pack-web-assets.mjs fails loud if the two drift apart.
-export const BUNDLED_WEB_VERSION = '1.0.58';
+export const BUNDLED_WEB_VERSION = '1.0.59';
 
 const CUR = 'visidocsverse.web.current.v1';   // {version, sha256} staged-ready pointer
 const BAK = 'visidocsverse.web.backup.v1';    // previous pointer (rollback target)
@@ -359,16 +359,32 @@ export async function stageBundleToDisk(info) {
   try { html = new TextDecoder().decode(bytes); } catch { return { ok: false, reason: 'decode-failed' }; }
   if (!html.includes('__VDL_BUNDLE__') || !html.includes('VDLBUNDLE ' + v)) return { ok: false, reason: 'not-a-bundle' };
   try { await Neutralino.filesystem.createDirectory(dir); } catch {}
+  // Neutralino's writeBinaryFile takes an ArrayBuffer (NOT a Uint8Array
+  // view — passing views silently writes garbage on some builds, which the
+  // next boot then fails to verify and silently ignores). Slice exact
+  // ArrayBuffers out of the view's byteOffset window.
+  const toAb = (u8) => {
+    try {
+      const c = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8);
+      return c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength);
+    } catch { return null; }
+  };
   try {
     const CH = 256 * 1024;
     if (typeof Neutralino.filesystem.writeBinaryFile === 'function') {
-      await Neutralino.filesystem.writeBinaryFile(base + '.html', bytes.slice(0, Math.min(CH, bytes.length)));
+      const first = toAb(bytes.slice(0, Math.min(CH, bytes.length)));
+      if (!first) return { ok: false, reason: 'write-failed' };
+      await Neutralino.filesystem.writeBinaryFile(base + '.html', first);
       if (bytes.length > CH) {
         if (typeof Neutralino.filesystem.appendBinaryFile !== 'function') {
-          await Neutralino.filesystem.writeBinaryFile(base + '.html', bytes);
+          const whole = toAb(bytes);
+          if (!whole) return { ok: false, reason: 'write-failed' };
+          await Neutralino.filesystem.writeBinaryFile(base + '.html', whole);
         } else {
           for (let off = CH; off < bytes.length; off += CH) {
-            await Neutralino.filesystem.appendBinaryFile(base + '.html', bytes.slice(off, off + CH));
+            const part = toAb(bytes.slice(off, off + CH));
+            if (!part) return { ok: false, reason: 'write-failed' };
+            await Neutralino.filesystem.appendBinaryFile(base + '.html', part);
           }
         }
       }
@@ -377,6 +393,24 @@ export async function stageBundleToDisk(info) {
       return { ok: false, reason: 'no-write-api' };
     }
   } catch { return { ok: false, reason: 'write-failed' }; }
+  // Read-back verify (v59: the "downloaded" banner is only true if the bytes
+  // on disk verify — a silent short/corrupt write must report write-failed
+  // so the banner keeps saying "downloading" instead of bricking trust).
+  try {
+    const vbuf = await Neutralino.filesystem.readBinaryFile(base + '.html');
+    const vbytes = vbuf instanceof Uint8Array ? vbuf : new Uint8Array(vbuf);
+    const vhtml = new TextDecoder().decode(vbytes);
+    if (!vhtml.includes('__VDL_BUNDLE__') || !vhtml.includes('VDLBUNDLE ' + v)) {
+      try { await Neutralino.filesystem.removeFile(base + '.html'); } catch {}
+      return { ok: false, reason: 'write-verify-failed' };
+    }
+    if (!(await verifySha256(vbytes, sha))) {
+      try { await Neutralino.filesystem.removeFile(base + '.html'); } catch {}
+      return { ok: false, reason: 'write-verify-failed' };
+    }
+  } catch {
+    return { ok: false, reason: 'write-verify-failed' };
+  }
   // Prune older staged bundles (best-effort — never fails the staging).
   try {
     const entries = await Neutralino.filesystem.readDirectory(dir);

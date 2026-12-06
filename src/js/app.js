@@ -116,22 +116,20 @@ if (typeof Neutralino !== 'undefined' && !window.__neutralinoInitDone) {
 }
 
 // Disk-staged boot gate (v56: zero-friction OTA, no reload, no localStorage;
-// v57: runs POST-init — see bridge-first above).
-// The running app stages the bundle itself to %APPDATA%\VisiDocsverse\stage\
-// in the background; decideDiskBoot reads + verifies it via the native
-// filesystem (async — never the wedging synchronous store touch). When a
-// newer bundle is on disk, flag it and abort BEFORE any bridge listener registration — the
-// swapper module tag at the end of index.html applies it in place next
-// (same-document CSS + DOM + module swap, so the one-time Neutralino token
-// stays valid and the swapped-in module's init is the first and only init).
-// The STAGED-BOOT error is filtered from the boot overlay in index.html.
-// Running-version aware: inside an already swapped boot
-// (__runningWebVersion stamped) this is a no-op. Failures fall through to a
-// normal shell boot (no boxes, no reload — decideDiskBoot only resolves a
-// fully verified bundle, anything else is null).
+// v57: runs POST-init — see bridge-first above; v59: gate-done handshake —
+// the swapper script below used to read window.__stagedBoot exactly once at
+// module evaluation, which routinely lands BEFORE this gate's disk read
+// resolves (cold profile + 1.1MB read + sha), so it saw null and stood down
+// and then this gate threw STAGED-BOOT and killed the app module with nobody
+// left to swap: a permanent dead shell (static skeleton, pill frozen at
+// boot:module, no overlay). The gate now stamps window.__diskGateDone on
+// EVERY exit (found or not-found, including the already-swapped no-op) and
+// the swapper polls for (stagedBoot || gateDone) instead of sampling once.
+// Staged-boot error filter + version awareness unchanged below.
 const __diskBooted = await (async () => {
   try {
-    if (window.__runningWebVersion) return false;
+    if (window.__runningWebVersion) { try { window.__diskGateDone = true; } catch (e) {} return false; }
+    try { window.__diskGateDone = false; } catch (e) {}
     // Belt-and-braces (v57): even with the bridge up, a broken native layer
     // must never hang boot — 8s then a normal shell boot (the update simply
     // applies on a later launch; the banner keeps saying so).
@@ -144,10 +142,13 @@ const __diskBooted = await (async () => {
     } catch { d = null; }
     if (d) {
       try { window.__stagedBoot = d; } catch (e) {}
+      try { window.__diskGateDone = true; } catch (e) {}
       try { if (window.__swapNote) window.__swapNote('gate-disk-' + d.version); } catch (e) {}
       throw new Error('STAGED-BOOT: disk bundle ' + d.version + ' takes over');
     }
-  } catch (e) { if (e && /STAGED-BOOT/.test(String((e && e.message) || ''))) throw e; }
+    try { window.__diskGateDone = true; } catch (e) {} // not-found path: swapper may stand down
+  } catch (e) { try { window.__diskGateDone = true; } catch (e2) {} if (e && /STAGED-BOOT/.test(String((e && e.message) || ''))) throw e; }
+  try { window.__diskGateDone = true; } catch (e) {}
   return true;
 })();
 

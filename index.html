@@ -353,16 +353,33 @@ Keep them broad yet specific: Use tags for cross-cutting attributes (e.g., #Stat
 // document order, and the app module aborts itself first when a staged bundle
 // is newer — see the STAGED-BOOT gate at the top of src/app.js). No-ops when
 // nothing is staged; never throws outward.
+// v59 race fix: this module used to sample window.__stagedBoot EXACTLY ONCE at
+// evaluation, which routinely lands BEFORE the gate's disk read resolves
+// (cold profile + 1.1MB read + sha — seconds). It saw null, stood down, and
+// then the gate threw STAGED-BOOT and killed the app module with nobody left
+// to swap: the permanent dead shell (pill frozen at boot:module, no overlay).
+// Now it polls for (stagedBoot || gateDone): a set value swaps at once, a
+// finished gate with nothing set stands down, and 15s with neither also
+// stands down (shell boots normally — the update retries another launch).
 import('./src/js/web-loader.js').then(function (m) {
   try {
     try { if (window.__swapNote) window.__swapNote('loader-import-ok'); } catch (e) {}
-    // Consume-once (v39 restart-loop fix): window.__stagedBoot survives the
-    // in-place swap on the same Window, so a stale value would re-fire
-    // bootStaged inside the already-swapped document forever. Null it here —
-    // only a fresh gate decision (fresh reload with a newer pointer) sets it.
-    var d = null;
-    try { d = window.__stagedBoot || null; window.__stagedBoot = null; } catch (e) {}
-    if (d && m && typeof m.bootStaged === 'function') {
+    function takeStaged() {
+      // Consume-once (v39 restart-loop fix): window.__stagedBoot survives the
+      // in-place swap on the same Window, so a stale value would re-fire
+      // bootStaged inside the already-swapped document forever. Null it here —
+      // only a fresh gate decision (fresh reload with a newer pointer) sets it.
+      var d = null;
+      try { d = window.__stagedBoot || null; window.__stagedBoot = null; } catch (e) {}
+      return d;
+    }
+    function gateDone() { try { return !!window.__diskGateDone; } catch (e) { return false; } }
+    function nothingStaged() {
+      try { if (window.__bootDone) { document.title = 'VisiDocsVerse'; return; } } catch (e) {}
+      try { if (window.__swapNote) window.__swapNote('swap-nothing-staged'); } catch (e) {}
+    }
+    function startSwap(d) {
+      if (!(d && m && typeof m.bootStaged === 'function')) { nothingStaged(); return; }
       try { if (window.__swapNote) window.__swapNote('swap-start-' + d.version); } catch (e) {}
       // Hang watchdog (field lesson 2026-12-06): if the swap neither settles
       // nor fails loudly within 12s, say so on screen with the last phase and
@@ -414,7 +431,23 @@ import('./src/js/web-loader.js').then(function (m) {
         throw e;
       });
     }
-    try { if (window.__swapNote) window.__swapNote('swap-nothing-staged'); } catch (e) {}
+    // Gate handshake: the gate's disk read routinely outlasts this module's
+    // evaluation. A value already set swaps at once; otherwise wait for the
+    // gate to finish (it stamps __diskGateDone on every exit) instead of
+    // sampling once and bricking the boot.
+    var first = takeStaged();
+    if (first) { startSwap(first); return; }
+    if (gateDone()) { nothingStaged(); return; }
+    var waitedMs = 0;
+    var poll = setInterval(function () {
+      try {
+        var dd = takeStaged();
+        if (dd) { try { clearInterval(poll); } catch (x) {} startSwap(dd); return; }
+        if (gateDone()) { try { clearInterval(poll); } catch (x) {} nothingStaged(); return; }
+        waitedMs += 150;
+        if (waitedMs >= 15000) { try { clearInterval(poll); } catch (x) {} nothingStaged(); }
+      } catch (x) { try { clearInterval(poll); } catch (y) {} nothingStaged(); }
+    }, 150);
   } catch (e) {
     try { if (window.__swapNote) window.__swapNote('swapper-crashed'); } catch (x) {}
     try {
