@@ -3877,7 +3877,7 @@ function syncHv() {
   const b = $('#hvBtn');
   if (!b) return;
   b.classList.toggle('on', hoverPrev);
-  b.textContent = 'Hover peek ◆'; // v45 canary: diamond proves the in-place OTA swap landed (rewritten here every boot, so it survives syncHv)
+  b.textContent = 'Hover peek'; // v47: canary reverted to the original plain tab (in-place OTA proof is its disappearance)
   b.title = hoverPrev ? 'Hover highlight on — hovering a body lights up its row (click to turn off)' : 'Hover highlight off — hovering a body does nothing (click to turn on)';
 }
 // bottom pill "Tethers" button: show/hide the tether lines only (bodies always stay).
