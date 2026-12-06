@@ -94,6 +94,7 @@ if (__storeDead) {
   throw new Error('STORE-WEDGED: localStorage probe timed out — repair overlay shown');
 }
 try { const __pf = document.querySelector('iframe[srcdoc]'); if (__pf) __pf.remove(); } catch (e) {}
+try { const __pw = document.getElementById('storeWedgePre'); if (__pw) __pw.remove(); } catch (e) {} // inline pre-module probe was slow, not right — stand down, boot is healthy
 import { initUpdateChecker, checkForUpdates, manualUpdateCheck, showUpdateBanner, hideUpdateBanner, APP_VERSION, WEB_VERSION, needsUpdateCheck } from './update-check.js';
 import { trialStatus, trialEndDate, TRIAL_DAYS } from './trial.js';
 import { origPut, origGet, origKeys, origDelete } from './origstore.js';
