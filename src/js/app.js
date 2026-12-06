@@ -137,7 +137,7 @@ const __diskBooted = await (async () => {
     try {
       d = await Promise.race([
         decideDiskBoot(BUNDLED_WEB_VERSION),
-        new Promise((res) => setTimeout(() => res(null), 8000)),
+        new Promise((res) => setTimeout(() => { try { window.__diskGateSkip = 'gate-timeout-8s'; } catch {} res(null); }, 8000)),
       ]);
     } catch { d = null; }
     if (d) {

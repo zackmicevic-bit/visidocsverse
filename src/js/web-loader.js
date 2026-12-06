@@ -37,10 +37,10 @@ export const WEB_LOADER_ENABLED = true;
 
 // Code version of THIS module copy. The version actually booted is
 // window.__runningWebVersion (set by the swap, else falls back to this).
-export const WEB_VERSION = '1.0.65';
+export const WEB_VERSION = '1.0.66';
 // Baked boot-shell version. ALSO baked into index.html's inline boot script —
 // src/tools/pack-web-assets.mjs fails loud if the two drift apart.
-export const BUNDLED_WEB_VERSION = '1.0.65';
+export const BUNDLED_WEB_VERSION = '1.0.66';
 
 const CUR = 'visidocsverse.web.current.v1';   // {version, sha256} staged-ready pointer
 const BAK = 'visidocsverse.web.backup.v1';    // previous pointer (rollback target)
@@ -140,6 +140,29 @@ export function neutralinoPresent() {
   try { return typeof Neutralino !== 'undefined' && !!(Neutralino.filesystem && Neutralino.os); }
   catch { return false; }
 }
+
+// Native delete that actually exists (v66 field lesson: the client exposes
+// filesystem.remove, NOT filesystem.removeFile — every old removeFile() call
+// threw TypeError into a catch{} and silently no-op'd, which is why staging
+// prune never deleted anything and the stage dir filled up for months).
+async function nlRemove(p) {
+  try {
+    if (!neutralinoPresent() || !p) return false;
+    const fs = Neutralino.filesystem;
+    if (fs) {
+      if (typeof fs.remove === 'function') { try { await fs.remove(p); } catch {} return true; }
+      if (typeof fs.removeFile === 'function') { try { await fs.removeFile(p); } catch {} return true; }
+    }
+  } catch {}
+  return false;
+}
+
+// Same-Window staging mutex (v66 field lesson: two concurrent stagings of
+// one version interleaved chunks into a single file — a 2MB
+// bundle-1.0.65.html whose sha then failed, stranding the laptop on shell
+// 1.0.59 with a lying "already downloaded" banner). Stagings of one version
+// share the in-flight promise instead of racing the same filenames.
+const stageInflight = {};
 
 export function loaderBackend() {
   if (tauriIpcPresent()) return 'tauri';
@@ -297,25 +320,34 @@ export async function decideDiskBoot(bundled) {
     }
     if (!cands.length) return null;
     cands.sort((a, b) => cmpVer(a, b));
-    const ver = cands[cands.length - 1];
-    const base = dir + '\\bundle-' + ver;
-    let html = null, sha = '';
-    try {
-      const buf = await Neutralino.filesystem.readBinaryFile(base + '.html');
-      html = new TextDecoder().decode(buf);
-    } catch { return null; }
-    try {
-      const sbuf = await Neutralino.filesystem.readBinaryFile(base + '.sha256.txt');
-      sha = new TextDecoder().decode(sbuf).trim().toLowerCase().slice(0, 128);
-    } catch { sha = ''; }
-    if (!html || !html.includes('__VDL_BUNDLE__') || !html.includes('VDLBUNDLE ' + ver)) return null;
-    if (/^[0-9a-f]{64}$/.test(sha)) {
-      let ok = false;
-      try { ok = await verifySha256(new TextEncoder().encode(html), sha); } catch { ok = false; }
-      if (!ok) return null;
+    // v66: newest-first, first FULLY-verified wins. A corrupt newest (grown
+    // post-verify by a concurrent write) must not strand older good bundles —
+    // the 1.0.65 incident stranded the laptop on shell 1.0.59 while pristine
+    // 1.0.64 sat ignored in the same folder. Skips are stashed for diagnosis.
+    let lastSkip = '';
+    for (let ci = cands.length - 1; ci >= 0; ci--) {
+      const ver = cands[ci];
+      const base = dir + '\\bundle-' + ver;
+      let html = null, sha = '';
+      try {
+        const buf = await Neutralino.filesystem.readBinaryFile(base + '.html');
+        html = new TextDecoder().decode(buf);
+      } catch { if (!lastSkip) lastSkip = ver + ':unreadable'; continue; }
+      try {
+        const sbuf = await Neutralino.filesystem.readBinaryFile(base + '.sha256.txt');
+        sha = new TextDecoder().decode(sbuf).trim().toLowerCase().slice(0, 128);
+      } catch { sha = ''; }
+      if (!html || !html.includes('__VDL_BUNDLE__') || !html.includes('VDLBUNDLE ' + ver)) { if (!lastSkip) lastSkip = ver + ':bad-shape'; continue; }
+      if (/^[0-9a-f]{64}$/.test(sha)) {
+        let ok = false;
+        try { ok = await verifySha256(new TextEncoder().encode(html), sha); } catch { ok = false; }
+        if (!ok) { if (!lastSkip) lastSkip = ver + ':sha-mismatch'; continue; }
+      }
+      try { if (window.__swapNote) window.__swapNote('disk-read-ok-' + ver); } catch {}
+      return { version: ver, html, sha256: sha };
     }
-    try { if (window.__swapNote) window.__swapNote('disk-read-ok-' + ver); } catch {}
-    return { version: ver, html, sha256: sha };
+    try { if (window) window.__diskGateSkip = lastSkip || 'none-verified'; } catch {}
+    return null;
   } catch { return null; }
 }
 
@@ -326,7 +358,24 @@ export async function decideDiskBoot(bundled) {
 // step. Never touches localStorage or IndexedDB (both stay out of the update
 // path entirely — the wedge vector is gone). Never throws; always returns a
 // status object. Best-effort: any failure just means "try again next check".
+// Serializing export: stagings of one version share the in-flight promise
+// (see stageInflight above) instead of interleaving chunks into one file.
 export async function stageBundleToDisk(info) {
+  const v = info && (info.webVersion || info.latestVersion);
+  if (v && stageInflight[v]) {
+    try { return await stageInflight[v]; }
+    catch { return { ok: false, reason: 'shared-failed' }; }
+  }
+  const p = stageBundleToDiskInner(info);
+  if (v) {
+    stageInflight[v] = p;
+    try { return await p; }
+    finally { try { delete stageInflight[v]; } catch {} }
+  }
+  return p;
+}
+
+async function stageBundleToDiskInner(info) {
   if (!WEB_LOADER_ENABLED) return { ok: false, reason: 'disabled' };
   if (!neutralinoPresent()) return { ok: false, reason: 'no-native' };
   const v = info && (info.webVersion || info.latestVersion);
@@ -344,11 +393,21 @@ export async function stageBundleToDisk(info) {
   // Already staged + verified? Skip the download entirely.
   try {
     const ebuf = await Neutralino.filesystem.readBinaryFile(base + '.html');
-    const ehtml = new TextDecoder().decode(ebuf);
+    const ebytes = ebuf instanceof Uint8Array ? ebuf : new Uint8Array(ebuf);
+    const ehtml = new TextDecoder().decode(ebytes);
     let esha = '';
     try { esha = new TextDecoder().decode(await Neutralino.filesystem.readBinaryFile(base + '.sha256.txt')).trim().toLowerCase(); } catch { esha = ''; }
     if (esha === sha && ehtml.includes('__VDL_BUNDLE__') && ehtml.includes('VDLBUNDLE ' + v)) {
-      return { ok: true, version: v, already: true };
+      // v66: the sidecar alone is not proof (a concurrent write once grew
+      // the file post-verify — markers passed, sidecar matched, but the
+      // bytes failed the gate's re-hash). Re-hash the actual bytes; on
+      // mismatch drop the pair and fall through to a fresh download instead
+      // of claiming "already downloaded".
+      try {
+        if (await verifySha256(ebytes, sha)) return { ok: true, version: v, already: true };
+      } catch {}
+      try { await nlRemove(base + '.html'); } catch {}
+      try { await nlRemove(base + '.sha256.txt'); } catch {}
     }
   } catch {}
   let bytes = null;
@@ -363,36 +422,59 @@ export async function stageBundleToDisk(info) {
   // view — passing views silently writes garbage on some builds, which the
   // next boot then fails to verify and silently ignores). Slice exact
   // ArrayBuffers out of the view's byteOffset window.
+  //
+  // v66: write a temp file, verify it, then move it over the target. A direct
+  // chunked write into the live filename races with a concurrent staging of
+  // the same version (both append into one file — the 2MB bundle-1.0.65.html
+  // that failed its sha and stranded the laptop). Remove-then-write narrows
+  // the same hole on builds without filesystem.move.
   const toAb = (u8) => {
     try {
       const c = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8);
       return c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength);
     } catch { return null; }
   };
-  try {
+  const writeChunks = async (target) => {
     const CH = 256 * 1024;
-    if (typeof Neutralino.filesystem.writeBinaryFile === 'function') {
-      const first = toAb(bytes.slice(0, Math.min(CH, bytes.length)));
-      if (!first) return { ok: false, reason: 'write-failed' };
-      await Neutralino.filesystem.writeBinaryFile(base + '.html', first);
-      if (bytes.length > CH) {
-        if (typeof Neutralino.filesystem.appendBinaryFile !== 'function') {
-          const whole = toAb(bytes);
-          if (!whole) return { ok: false, reason: 'write-failed' };
-          await Neutralino.filesystem.writeBinaryFile(base + '.html', whole);
-        } else {
-          for (let off = CH; off < bytes.length; off += CH) {
-            const part = toAb(bytes.slice(off, off + CH));
-            if (!part) return { ok: false, reason: 'write-failed' };
-            await Neutralino.filesystem.appendBinaryFile(base + '.html', part);
-          }
+    if (typeof Neutralino.filesystem.writeBinaryFile !== 'function') return false;
+    const first = toAb(bytes.slice(0, Math.min(CH, bytes.length)));
+    if (!first) return false;
+    await Neutralino.filesystem.writeBinaryFile(target, first);
+    if (bytes.length > CH) {
+      if (typeof Neutralino.filesystem.appendBinaryFile !== 'function') {
+        const whole = toAb(bytes);
+        if (!whole) return false;
+        await Neutralino.filesystem.writeBinaryFile(target, whole);
+      } else {
+        for (let off = CH; off < bytes.length; off += CH) {
+          const part = toAb(bytes.slice(off, off + CH));
+          if (!part) return false;
+          await Neutralino.filesystem.appendBinaryFile(target, part);
         }
       }
-      await Neutralino.filesystem.writeFile(base + '.sha256.txt', sha);
-    } else {
-      return { ok: false, reason: 'no-write-api' };
     }
-  } catch { return { ok: false, reason: 'write-failed' }; }
+    return true;
+  };
+  const tmp = base + '.part.html';
+  try { await nlRemove(tmp); } catch {}
+  try {
+    if (!(await writeChunks(tmp))) { try { await nlRemove(tmp); } catch {} return { ok: false, reason: 'write-failed' }; }
+    let moved = false;
+    try {
+      if (typeof Neutralino.filesystem.move === 'function') {
+        try { await nlRemove(base + '.html'); } catch {}
+        await Neutralino.filesystem.move(tmp, base + '.html');
+        moved = true;
+      }
+    } catch { moved = false; }
+    if (!moved) {
+      // No move API (or it refused): remove-then-write the live name.
+      try { await nlRemove(tmp); } catch {}
+      try { await nlRemove(base + '.html'); } catch {}
+      if (!(await writeChunks(base + '.html'))) return { ok: false, reason: 'write-failed' };
+    }
+    await Neutralino.filesystem.writeFile(base + '.sha256.txt', sha);
+  } catch { try { await nlRemove(tmp); } catch {} return { ok: false, reason: 'write-failed' }; }
   // Read-back verify (v59: the "downloaded" banner is only true if the bytes
   // on disk verify — a silent short/corrupt write must report write-failed
   // so the banner keeps saying "downloading" instead of bricking trust).
@@ -401,27 +483,41 @@ export async function stageBundleToDisk(info) {
     const vbytes = vbuf instanceof Uint8Array ? vbuf : new Uint8Array(vbuf);
     const vhtml = new TextDecoder().decode(vbytes);
     if (!vhtml.includes('__VDL_BUNDLE__') || !vhtml.includes('VDLBUNDLE ' + v)) {
-      try { await Neutralino.filesystem.removeFile(base + '.html'); } catch {}
+      try { await nlRemove(base + '.html'); } catch {}
+      try { await nlRemove(base + '.sha256.txt'); } catch {}
       return { ok: false, reason: 'write-verify-failed' };
     }
     if (!(await verifySha256(vbytes, sha))) {
-      try { await Neutralino.filesystem.removeFile(base + '.html'); } catch {}
+      try { await nlRemove(base + '.html'); } catch {}
+      try { await nlRemove(base + '.sha256.txt'); } catch {}
       return { ok: false, reason: 'write-verify-failed' };
     }
   } catch {
     return { ok: false, reason: 'write-verify-failed' };
   }
   // Prune older staged bundles (best-effort — never fails the staging).
+  // v66: keep the newest TWO (this one + the previous good one — the boot
+  // gate falls back to it if the newest ever fails verification). Uses
+  // nlRemove: the old removeFile() calls never existed on the client, so
+  // prune silently kept everything for months.
   try {
     const entries = await Neutralino.filesystem.readDirectory(dir);
+    const vers = [];
     for (const e of entries || []) {
       const nm = (e && e.entry != null) ? String(e.entry) : String(e || '');
       const m = DISK_STAGE_RE.exec(nm);
-      if (m && m[1] !== v) {
-        try { await Neutralino.filesystem.removeFile(dir + '\\' + nm); } catch {}
-        try { await Neutralino.filesystem.removeFile(dir + '\\bundle-' + m[1] + '.sha256.txt'); } catch {}
-      }
+      if (m && m[1] !== v && !vers.includes(m[1])) vers.push(m[1]);
     }
+    vers.sort((a, b) => cmpVer(a, b));
+    const drop = vers.slice(0, Math.max(0, vers.length - 1));
+    for (const dv of drop) {
+      try { await nlRemove(dir + '\\bundle-' + dv + '.html'); } catch {}
+      try { await nlRemove(dir + '\\bundle-' + dv + '.sha256.txt'); } catch {}
+      try { await nlRemove(dir + '\\bundle-' + dv + '.html.BAD'); } catch {}
+      try { await nlRemove(dir + '\\bundle-' + dv + '.part.html'); } catch {}
+    }
+    try { await nlRemove(dir + '\\bundle-' + v + '.part.html'); } catch {}
+    try { await nlRemove(dir + '\\bundle-' + v + '.html.BAD'); } catch {}
   } catch {}
   return { ok: true, version: v };
 }
@@ -507,7 +603,7 @@ export async function bootStaged(decision) {
             const appData = await Neutralino.os.getEnv('APPDATA');
             const dir = String(appData || '').replace(/[\\/]+$/, '') + '\\' + 'VisiDocsverse\\stage';
             const bad = dir + '\\bundle-' + decision.version + '.html';
-            try { await Neutralino.filesystem.removeFile(bad); } catch {
+            try { await nlRemove(bad); } catch {
               try { await Neutralino.filesystem.writeFile(dir + '\\bundle-' + decision.version + '.html.BAD', 'rejected ' + msg); } catch {}
             }
           } catch {}
