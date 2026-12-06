@@ -41,7 +41,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, stagedBootAllowed, stageBundle, requestStagedRestart, runningWebVersion } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.32';
+export const APP_VERSION = '1.0.33';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -92,6 +92,15 @@ export function needsUpdateCheck() {
     const p = String(location.protocol || '').toLowerCase();
     if (p === 'tauri:' || p === 'wry:' || p === 'app:') return true;
     if (/tauri\.localhost$/i.test(location.hostname || '')) return true;
+    // Resilience: the real shell is ALWAYS http://localhost (preview never
+    // is). If neutralino.js failed to load the bridge is missing (NL=0) but
+    // this is still the installed app — return true so the failure becomes
+    // VISIBLE with a Details line instead of silent. file:// stays excluded
+    // (detached copy, never the app).
+    try {
+      const h = String(location.hostname || '').toLowerCase();
+      if ((p === 'http:' || p === 'https:') && (h === 'localhost' || h === '127.0.0.1' || h.endsWith('.localhost'))) return true;
+    } catch {}
   } catch { /* default to no check */ }
   return false;
 }
@@ -314,6 +323,12 @@ export async function checkForUpdates(notify) {
       info.downloadUrl = info.downloadUrl || info.bundleUrl || info.mirrorUrl;
     }
   } catch {}
+  // One popup, not two: if the user already opened the manual result modal,
+  // the delayed auto check must not pop its banner over it.
+  try {
+    const m = document.getElementById('updateCheckModal');
+    if (m && !m.hidden) return 'dismissed';
+  } catch {}
   showUpdateBanner(info, notify, { staged });
   return 'shown';
 }
@@ -351,9 +366,10 @@ export function showUpdateCheckModal(kind, info, detail) {
       if (staged) {
         bits.push('<div class="ucm-ver">Press Restart to apply it — no reinstall.</div>');
       } else {
-        bits.push('<div class="ucm-ver">The quick update didn\'t work'
-          + (sreason ? ' (staging: ' + esc(sreason) + ')' : '')
-          + ' — press Download instead.</div>');
+        // The reason is ALWAYS named now (manualUpdateCheck guarantees a
+        // non-empty stageReason; 'unknown' is the last-resort fallback so a
+        // silent "didn't work" can never return).
+        bits.push('<div class="ucm-ver">The quick update didn\'t work (staging: ' + esc(sreason || 'unknown') + ') — press Download instead.</div>');
         // Shell-side facts for diagnosis (/backend/protocol/bridge/gate/inputs).
         // Decisive when staging fails: it tells whether the app is even in a
         // state that can stage (installed shell) or a detached copy that can't.
@@ -414,14 +430,20 @@ export async function manualUpdateCheck(notify) {
   let staged = false;
   let stageReason = '';
   try {
-    if (info.isWebUpdate && WEB_LOADER_ENABLED && stagedBootAllowed() && (info.bundleUrl || info.mirrorUrl) && info.bundleSha256) {
+    if (!WEB_LOADER_ENABLED) stageReason = 'loader-off';
+    else if (!info.isWebUpdate) stageReason = 'no-web-update';
+    else if (!(info.bundleUrl || info.mirrorUrl)) stageReason = 'no-url';
+    else if (!info.bundleSha256) stageReason = 'no-sha';
+    else if (!stagedBootAllowed()) stageReason = 'gate-closed-' + loaderBackend();
+    else {
       const r = await stageBundle(info);
       staged = !!(r && r.ok);
       if (!staged) stageReason = (r && r.reason) || 'unknown';
-    } else if (info.isWebUpdate && WEB_LOADER_ENABLED && (info.bundleUrl || info.mirrorUrl) && loaderBackend() === 'browser') {
+    }
+    if (info.isWebUpdate && WEB_LOADER_ENABLED && (info.bundleUrl || info.mirrorUrl) && loaderBackend() === 'browser' && !staged) {
       info.downloadUrl = info.downloadUrl || info.bundleUrl || info.mirrorUrl;
     }
-  } catch {}
+  } catch { if (!stageReason) stageReason = 'exception'; }
   try { info._staged = staged; } catch {}
   try { info._stageReason = stageReason; } catch {}
   try {
