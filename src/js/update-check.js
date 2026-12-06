@@ -35,7 +35,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, stagedBootAllowed, stageBundle, requestStagedRestart, runningWebVersion } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.22';
+export const APP_VERSION = '1.0.23';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };

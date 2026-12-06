@@ -1950,8 +1950,8 @@
   #tabBar .viewmodes { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; row-gap:2px; gap:7px; padding:3px 4px 1px; font-size:11px; color:var(--mut); letter-spacing:.04em; position:relative; }
   /* true-centered tabs: Tag Inventory parks right of the row so the three folder tabs (+ their ?s) center on the pill alone; the ▴ toggle lives top-right beside the glass orb */
   #tabBar .viewmodes .taginv { position:absolute; right:2px; top:50%; transform:translateY(calc(-50% + 12px)); } /* parked hard right: clears the TAGS tab face (was 8px under it at pill width) */
-  #tabBar .viewmodes .howstart { position:absolute; left:2px; top:50%; transform:translateY(calc(-50% + 12px)); background:none; border:none; box-shadow:none; color:var(--mut); font-size:9.6px; letter-spacing:.06em; padding:4px 6px; white-space:nowrap; cursor:pointer; } /* discrete beginner link, parked hard left */
-  #tabBar .viewmodes .howstart:hover { color:var(--txt); text-decoration:underline; }
+  #tabBar .viewmodes .howstart { position:absolute; left:2px; top:50%; transform:translateY(calc(-50% + 12px)); background:none; border:none; box-shadow:none; color:var(--sun); font-size:9.6px; letter-spacing:.06em; padding:4px 6px; white-space:nowrap; cursor:pointer; } /* discrete beginner link, parked hard left — gold for visibility */
+  #tabBar .viewmodes .howstart:hover { color:#ffe1a0; text-decoration:underline; }
   #tabBar > .pilltoggle { position:absolute; right:8px; top:2px; transform:none; margin-left:0; }
   #tabBar .vm.pilltoggle { width:24px; height:24px; padding:0; line-height:1; font-size:15px; background:rgba(95,157,255,.12); color:var(--txt); border:1px solid var(--line); border-radius:7px; cursor:pointer; }
   #tabBar .vm.pilltoggle:hover { background:rgba(95,157,255,.28); color:#fff; text-decoration:none; }
