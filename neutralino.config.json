@@ -1,6 +1,6 @@
 {
   "applicationId": "org.visidocsverse.app",
-  "version": "1.0.29",
+  "version": "1.0.30",
   "defaultMode": "window",
   "port": 0,
   "documentRoot": "/",
