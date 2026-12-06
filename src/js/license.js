@@ -161,13 +161,16 @@ export function needsLicenseGate() {
 // tried ONLY when no Dodo subscription cache has ever existed on this
 // machine. Once a subscription cache exists, Dodo is authoritative — an
 // expired/cancelled/overdue subscription cannot be bypassed with an old key
-// file. With neither, the free 21-day trial starts automatically (no modal,
-// no key, no network) and resolves true. An expired/tampered trial shows the
-// trial paywall: subscribe, enter a key, or continue read-only (the vault
-// stays readable — browse/search/read/export/backups keep working). Resolves
-// false only when no license AND no trial record could be completed. A
-// non-routine startup verdict (tamper, expired, overdue) is passed through
-// so the modal can say WHY it is locked, not just that it is.
+// file. With neither, first launch shows a choice — start the free 21-day
+// trial or enter a license key (v65: a paying buyer is never silently
+// trialed); a returning trial machine resolves straight into its trial. An
+// expired/tampered trial shows the trial paywall: subscribe, enter a key,
+// or continue read-only (the vault stays readable — browse/search/read/export
+// /backups keep working). Resolves false only when no license AND no trial
+// record could be completed, or the user dismisses the first-launch choice
+// (the app exits and asks again next launch). A non-routine startup verdict
+// (tamper, expired, overdue) is passed through so the modal can say WHY it
+// is locked, not just that it is.
 // Read-only mode: when the trial paywall resolves to "continue read-only",
 // this module records trialReadOnly = true (see isTrialReadOnly()) and still
 // resolves true so boot continues into a readable vault. app.js gates all
@@ -202,6 +205,21 @@ export async function ensureLicensed() {
   // A machine that once held a Dodo activation but fails it now is a paying
   // (or ex-paying) user: show the Activate modal with the reason, as before.
   if (dodoPresent) return showLicenseModal(note);
+  // Otherwise this machine has never been licensed: first launch gets a
+  // choice (v65) — a buyer with a key must never be silently trialed. A
+  // returning trial user (record already exists) skips straight to it.
+  try {
+    const pre = await trialStatus();
+    if (pre && pre.fresh) {
+      for (;;) {
+        const pick = await showFirstLaunchModal();
+        if (pick === 'trial') break;
+        if (pick === 'exit') return false; // decide later: exit, ask again next launch
+        try { if (await showLicenseModal('')) { trialReadOnly = false; return true; } } catch {}
+        // Backed out of the Activate modal ("Not now") — back to the choice.
+      }
+    }
+  } catch {}
   // Otherwise this machine has never been licensed: the free trial covers it.
   try { await ensureTrialStarted(); } catch {}
   let st = null;
@@ -313,6 +331,37 @@ export function openSubscribePage() {
       }).catch(() => window.open(SUBSCRIBE_URL, '_blank', 'noopener'));
     } else { window.open(SUBSCRIBE_URL, '_blank', 'noopener'); }
   } catch { try { window.open(SUBSCRIBE_URL, '_blank', 'noopener'); } catch {} }
+}
+
+// First-launch choice (v65): shown at boot when this machine was never
+// licensed and has no trial record. Resolves 'trial' to start the free
+// trial, 'key' to open the Activate modal, or 'exit' when dismissed (the
+// app then exits and asks again next launch, same as "Not now").
+export function showFirstLaunchModal() {
+  return new Promise((resolve) => {
+    const m = document.getElementById('firstLaunchModal');
+    if (!m) { resolve('exit'); return; }
+    const trial = document.getElementById('firstLaunchTrialBtn');
+    const key = document.getElementById('firstLaunchKeyBtn');
+    const x = document.getElementById('firstLaunchClose');
+    let settled = false;
+    const done = (v) => {
+      if (settled) return;
+      settled = true;
+      try { document.removeEventListener('keydown', onEsc, true); } catch {}
+      try { m.hidden = true; } catch {}
+      resolve(v);
+    };
+    const onEsc = (e) => {
+      if (e && e.key === 'Escape' && !m.hidden) { e.preventDefault(); done('exit'); }
+    };
+    if (trial) trial.onclick = () => done('trial');
+    if (key) key.onclick = () => done('key');
+    if (x) x.onclick = () => done('exit');
+    m.hidden = false;
+    try { document.title = 'VisiDocsVerse [boot:first-launch]'; } catch (e) {}
+    try { document.addEventListener('keydown', onEsc, true); } catch {}
+  });
 }
 
 // Trial paywall: shown at boot when the 21-day trial has expired (or its
