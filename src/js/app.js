@@ -47,21 +47,39 @@ import { initUpdateChecker, checkForUpdates, manualUpdateCheck, showUpdateBanner
 import { trialStatus, trialEndDate, TRIAL_DAYS } from './trial.js';
 import { origPut, origGet, origKeys, origDelete } from './origstore.js';
 import { diskUsable, diskVaultDir, diskPut, diskGetBlob, diskDelete, diskListKeys, diskVaultLabel } from './diskvault.js';
-import { decideBoot, BUNDLED_WEB_VERSION, markBootOk, requestStagedRestart, runningWebVersion, loaderBackend } from './web-loader.js';
+import { decideBoot, BUNDLED_WEB_VERSION, markBootOk, requestStagedRestart, runningWebVersion, loaderBackend, readCurrentPointer, shellIndexUrl } from './web-loader.js';
 
 // Staged-boot gate (OTA): when a staged bundle is newer than the version
 // actually running here, flag it and abort BEFORE any bridge listener
 // registration — the swapper module tag at the end of index.html
-// document.writes the staged bundle next, and a stale second boot would
-// double-register guards (data loss). The STAGED-BOOT error is filtered from
-// the boot overlay in index.html. Running-version aware: inside an already
-// swapped boot (__runningWebVersion set pre-write) this is a no-op.
+// navigates to the staged bundle next (v42: same-origin blob: navigation —
+// WebView2 systems in the field silently refuse to execute
+// document.write-inserted scripts, leaving a painted-but-dead document),
+// and a stale second boot would double-register guards (data loss). The
+// STAGED-BOOT error is filtered from the boot overlay in index.html.
+// Running-version aware: inside an already swapped boot
+// (__runningWebVersion stamped into the blob document) this is a no-op.
+// Blob-homedocuments (v42+ swaps) whose pointer just reverted under them
+// (crash-loop guard fired with nothing newer) navigate back to the shell
+// instead of re-running — a blob: URL can never reload itself.
 try {
+  var __curBeforeDecide = null;
+  try { __curBeforeDecide = (readCurrentPointer() || {}).version || null; } catch (e) {}
   var __stagedDecision = decideBoot((() => { try { return window.__runningWebVersion || BUNDLED_WEB_VERSION; } catch (e) { return BUNDLED_WEB_VERSION; } })());
   if (__stagedDecision) {
     try { window.__stagedBoot = __stagedDecision; } catch (e) {}
     throw new Error('STAGED-BOOT: staged bundle ' + __stagedDecision.version + ' takes over');
   }
+  try {
+    if (String((() => { try { return location.protocol; } catch (e) { return ''; } })() || '') === 'blob:') {
+      let __curNow = null;
+      try { __curNow = (readCurrentPointer() || {}).version || null; } catch (e) {}
+      if (__curNow !== __curBeforeDecide) {
+        try { location.href = shellIndexUrl(); } catch (e) {}
+        throw new Error('BLOB-HOME: pointer reverted, returning to shell');
+      }
+    }
+  } catch (e) { if (e && /STAGED-BOOT/.test(String((e && e.message) || ''))) throw e; }
 } catch (e) { if (e && /STAGED-BOOT/.test(String((e && e.message) || ''))) throw e; }
 
 // Neutralino desktop shell: init the client API, then handle the window's X

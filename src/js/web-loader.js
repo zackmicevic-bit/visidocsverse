@@ -32,10 +32,10 @@ export const WEB_LOADER_ENABLED = true;
 
 // Code version of THIS module copy. The version actually booted is
 // window.__runningWebVersion (set by the swap, else falls back to this).
-export const WEB_VERSION = '1.0.40';
+export const WEB_VERSION = '1.0.42';
 // Baked boot-shell version. ALSO baked into index.html's inline boot script —
 // src/tools/pack-web-assets.mjs fails loud if the two drift apart.
-export const BUNDLED_WEB_VERSION = '1.0.40';
+export const BUNDLED_WEB_VERSION = '1.0.42';
 
 const CUR = 'visidocsverse.web.current.v1';   // {version, sha256} staged-ready pointer
 const BAK = 'visidocsverse.web.backup.v1';    // previous pointer (rollback target)
@@ -281,12 +281,41 @@ export function neutralinoize(html) {
     .replaceAll('src/overlays/', 'src/assets/overlays/');
 }
 
-// Async half of the swap (the sync half lives inline in index.html so the
-// bundled app module can abort before registering anything). Imported
-// dynamically by the inline script only when decideBoot() pointed at staged.
+// Shell root URL (v42): the directory of the running shell document. Only a
+// blob:-booted document may trust <base> (the swap injected it — it is the
+// only one there); everywhere else the engine/host may inject its own base
+// (the perchance preview does), so use the document URL instead.
+export function shellRootUrl() {
+  try {
+    if (String(location.protocol || '') === 'blob:') {
+      const b = document.querySelector('base');
+      if (b && b.href && /^https?:\/\//.test(b.href)) {
+        const u = b.href;
+        return u.slice(0, u.lastIndexOf('/') + 1);
+      }
+    }
+  } catch {}
+  try {
+    const h = String(location.href || '').split('#')[0];
+    if (/^https?:\/\//.test(h)) return h.slice(0, h.lastIndexOf('/') + 1);
+  } catch {}
+  return '';
+}
+
+export function shellIndexUrl() {
+  return shellRootUrl() + 'index.html';
+}
+
+// Async half of the swap (v42: same-origin blob: NAVIGATION, not
+// document.write — WebView2 systems in the field silently refuse to execute
+// document.write-inserted scripts, leaving a fully-painted but permanently
+// dead document; navigation is a first-class document load everywhere).
+// The sync half lives inline in index.html so the bundled app module can
+// abort before registering anything; imported dynamically by the inline
+// script only when decideBoot() pointed at staged.
 export async function bootStaged(decision) {
-  // Consume-once, belt-and-braces with the inline swapper (v39): a stale
-  // __stagedBoot on this Window must never drive a second swap.
+  // Consume-once, belt-and-braces with the inline swapper: a stale
+  // __stagedBoot must never drive a second swap.
   try { window.__stagedBoot = null; } catch {}
   const fail = (msg, detail) => {
     try {
@@ -317,25 +346,39 @@ export async function bootStaged(decision) {
       if (!(await verifySha256(bytes, decision.sha256))) return fail('hash-mismatch');
     }
     if (!rec.html.includes('__VDL_BUNDLE__')) return fail('not-a-bundle');
+    const root = shellRootUrl();
+    if (!/^https?:\/\//.test(root)) return fail('bad-shell-root');
     const shell = loaderBackend();
     let html = rec.html;
     if (shell === 'neutralino') html = neutralinoize(html);
-    // Staged bundles run inline (page URL is the module base): route engine
-    // loads + worker/data bases at the install, same-origin, per shell.
-    try { window.__vendorBaseOverride = vendorBaseOverrideFor(shell); } catch {}
+    // The blob: document inherits this origin (storage, bridge host), but has
+    // no usable base URL of its own: pin every relative URL (assets, vendor,
+    // worker/data) to the shell root, stamp the running version, and load a
+    // fresh bridge client (fresh window = fresh one-time token).
+    const head = '<head><base href="' + root + '">'
+      + '<script>window.__runningWebVersion="' + String(decision.version).replace(/"/g, '') + '";'
+      + 'try{var __hbN=0;var __hbIv=setInterval(function(){try{localStorage.setItem("visidocsverse.web.swapHb",String(Date.now()));}catch(e){} if(++__hbN>30){try{clearInterval(__hbIv);}catch(x){}}},2000);}catch(e){}</scr' + 'ipt>'
+      + '<script src="' + root + 'src/js/neutralino.js"></scr' + 'ipt>';
+    if (html.includes('<head>')) html = html.replace('<head>', head);
+    else return fail('no-head');
+    // Staged bundles resolve engine loads + worker/data bases at the install,
+    // same-origin, per shell (kept for the non-<base> fallback paths).
     try { window.__VDL_VBASE = vendorBaseOverrideFor(shell); } catch {}
-    try { window.__runningWebVersion = decision.version; } catch {}
-    // Consecutive-attempt counting: a crash-looping bundle swaps again on
-    // each reload and bumps this; decideBoot reverts at 3 with no last-good.
+    // Consecutive-attempt counting: a crash-looping bundle navigates again on
+    // each load and bumps this; decideBoot reverts at 3 with no last-good.
     let attempts = 1;
     try {
       const prev = lsGet(BOOT);
       if (prev && prev.version === decision.version) attempts = (prev.attempts || 1) + 1;
     } catch {}
     try { lsSet(BOOT, { version: decision.version, token: Math.random().toString(36).slice(2), at: Date.now(), attempts }); } catch {}
-    document.open();
-    document.write(html);
-    document.close();
+    let url = '';
+    try {
+      const blob = new Blob([html], { type: 'text/html' });
+      url = URL.createObjectURL(blob);
+    } catch (e) { return fail('blob-failed', (e && e.message) || e); }
+    if (!/^blob:/.test(url)) return fail('bad-blob-url');
+    location.href = url;
     return { ok: true, version: decision.version };
   } catch (e) {
     return fail('exception', (e && e.message) || e);
@@ -436,12 +479,18 @@ export async function stageBundle(info) {
 }
 
 // Restart into the staged version. Refuses when the workspace is dirty — the
-// caller passes its guard; the user saves first, then restarts.
+// caller passes its guard; the user saves first, then restarts. Blob-booted
+// documents (v42+ swaps) can never reload themselves (the blob URL is gone
+// after a reload), so they navigate home to the shell instead — the shell
+// gate re-swaps straight into the staged version when one is still pending.
 export function requestStagedRestart(isCleanFn) {
   try {
     if (typeof isCleanFn === 'function' && !isCleanFn()) return { ok: false, reason: 'dirty' };
   } catch { return { ok: false, reason: 'dirty' }; }
-  try { location.reload(); } catch {}
+  try {
+    if (String((() => { try { return location.protocol; } catch (e) { return ''; } })() || '') === 'blob:') location.href = shellIndexUrl();
+    else location.reload();
+  } catch {}
   return { ok: true };
 }
 
