@@ -214,12 +214,14 @@ Artifacts land in `src-tauri/target/<triple>/release/bundle/{dmg,nsis,msi}/`.
 
 ## 9. In-app update checker (`src/update-check.js` + `#updateBanner`)
 
- - A few seconds after startup, desktop shells (Tauri/file/tauri.localhost —
+ - A few seconds after startup, desktop shells (Tauri/Neutralino/file —
   never the web preview) make ONE anonymous GET of
-  `https://visidocsverse-site.vercel.app/version.json` (plain
-  no-preflight GET, no cookies, no headers, no identifiers; 5s timeout;
-  Tauri http-plugin fallback like the Dodo path). Offline/DNS/non-200/
-  bad-JSON/timeout all fail silently — no toast, no banner, no console error.
+  `https://visidocsverse.com/version.json` (apex — NEVER the *.vercel.app
+  URL, which 308-redirects to the apex and breaks fetch() CORS; plain
+  no-preflight GET, no cookies, no headers, no identifiers; 5s timeout per
+  host, then jsdelivr/raw mirrors; Tauri http-plugin fallback like the Dodo
+  path). Offline/DNS/non-200/
+  bad-JSON/timeout on every host all fail silently — no toast, no banner, no console error.
 - If `latestVersion` is strictly newer than `APP_VERSION`, a slim glass
   banner parks under the top pill (top edge follows the pill's live bottom)
   with the version, release date, and up to 6 release notes, plus Download
@@ -242,9 +244,12 @@ Artifacts land in `src-tauri/target/<triple>/release/bundle/{dmg,nsis,msi}/`.
   refs, or missing user symbols). Note: esbuild folds
   `'visidocsverse.dev' + 'Builds.v1'` back to the bare key — the packer
   exempts `*.devBuilds.v1` key strings (user-data migration, not dev code).
-  Upload the bundle to the GitHub release, then deploy `version.json`
+  Upload the bundle to the GitHub release AND with upload_file (same bytes —
+  the release attachment serves no CORS headers, so the upload URL becomes
+  `bundleMirrorUrl`, which is what in-app staging actually downloads), then
+  deploy `version.json`
   (`src/site/version.json`) with the v2 OTA schema
-  `{"latestWebVersion":"1.0.23","bundleUrl":"https://github.com/.../releases/download/1.0.23/bundle-1.0.23.html","bundleSha256":"<64 hex>","releaseDate":"...","releaseNotes":["..."],"downloadUrl":"https://github.com/.../releases/latest"}`.
+  `{"latestWebVersion":"1.0.27","bundleUrl":"https://github.com/.../releases/download/v1.0.27/bundle-1.0.27.html","bundleMirrorUrl":"https://user.uploads.dev/file/....html","bundleSha256":"<64 hex>","releaseDate":"...","releaseNotes":["..."],"downloadUrl":"https://github.com/.../releases/download/v1.0.22/VisiDocsVerse-Setup.exe"}`.
   v1 shells ignore v2 keys (`latestVersion` + `downloadUrl`); v2 shells stage
   the bundle. Trial/license impact: none (staging touches only
   `visidocsverse.web.*` + IDB `visidocsverse-web-v1`; trial, license cache,
@@ -317,11 +322,14 @@ Artifacts land in `src-tauri/target/<triple>/release/bundle/{dmg,nsis,msi}/`.
      keep the printed `bundleSha256`.
   4. GitHub app repo → release → upload `bundle-<VER>.html`.
   5. In the SITE repo (`src/site/version.json`, deployed as
-     `https://visidocsverse-site.vercel.app/version.json`), set
-     `latestWebVersion` (same number), `bundleUrl` (release download URL),
+     `https://visidocsverse.com/version.json` — apex, never *.vercel.app),
+     set `latestWebVersion` (same number), `bundleUrl` (release download
+     URL), `bundleMirrorUrl` (upload_file URL of the same bundle bytes —
+     the stager downloads this; the attachment has no CORS),
      `bundleSha256` (64 hex), `releaseDate`, `releaseNotes` (≤6 strings).
-     Leave `downloadUrl` alone (v1 fallback). Commit to `main`, open the
-     live `/version.json` and confirm it parses.
+     Leave `downloadUrl` alone (v1 fallback). Commit to `main`, then confirm
+     the live apex `/version.json` parses AND is fetch()able cross-origin
+     (a browser address-bar load is NOT proof — it ignores CORS).
   6. Smoke test on an installed 1.0.22+ shell: staged banner → Restart swaps
      same-origin (vault/trial/license/EULA intact) → `markBootOk` sets
      last-good; dirty workspace refuses Restart until saved; corrupt bundle

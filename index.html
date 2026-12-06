@@ -293,6 +293,11 @@ Keep them broad yet specific: Use tags for cross-cutting attributes (e.g., #Stat
   <div class="rowbtns"><button class="btn" id="updateRestartBtn" hidden title="Restart now into the staged update (no reinstall)">Restart</button><button class="btn" id="updateDownloadBtn" title="Open the download page">Download</button><button class="btn" id="updateCopyBtn" title="Copy a search string that finds your original purchase email">Copy receipt search</button><button class="btn" id="updateLaterBtn" title="Dismiss — this version won't nag again">Later</button></div>
   <div class="upb-hint">Patch updates are free — staged updates apply on Restart with no reinstall, or Download the installer.</div>
 </div>
+<div id="updateCheckModal" class="glass" hidden role="dialog" aria-label="Software update check result">
+  <div class="ucm-head"><h3 id="ucmTitle">Software update</h3><button id="ucmClose" title="Close this window">✕</button></div>
+  <div id="ucmBody"></div>
+  <div class="rowbtns"><button class="btn" id="ucmRestart" hidden title="Restart now into the staged update (no reinstall)">Restart</button><button class="btn" id="ucmDownload" hidden title="Open the download page">Download</button><button class="btn" id="ucmOk" title="Close this window">Close</button></div>
+</div>
 <div id="pickModal" class="glass" hidden>
   <h3 id="pickTitle">Copy constellation</h3>
   <div id="pickSub"></div>

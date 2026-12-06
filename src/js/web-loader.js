@@ -32,10 +32,10 @@ export const WEB_LOADER_ENABLED = true;
 
 // Code version of THIS module copy. The version actually booted is
 // window.__runningWebVersion (set by the swap, else falls back to this).
-export const WEB_VERSION = '1.0.26';
+export const WEB_VERSION = '1.0.27';
 // Baked boot-shell version. ALSO baked into index.html's inline boot script —
 // src/tools/pack-web-assets.mjs fails loud if the two drift apart.
-export const BUNDLED_WEB_VERSION = '1.0.26';
+export const BUNDLED_WEB_VERSION = '1.0.27';
 
 const CUR = 'visidocsverse.web.current.v1';   // {version, sha256} staged-ready pointer
 const BAK = 'visidocsverse.web.backup.v1';    // previous pointer (rollback target)
@@ -76,13 +76,19 @@ export function parseWebRelease(o) {
   if (typeof o.latestWebVersion === 'string' && /^\d+(\.\d+){0,3}/.test(o.latestWebVersion.trim())) {
     const webVersion = o.latestWebVersion.trim();
     // Phase-2 canonical keys (bundleUrl/bundleSha256); phase-1 keys accepted.
+    // bundleMirrorUrl (a CORS-safe copy of the same bytes, e.g. an
+    // upload_file URL) exists because GitHub release attachments serve no
+    // Access-Control-Allow-Origin header, so in-app fetch() of bundleUrl
+    // always throws — the stager downloads the mirror first.
     const bundleUrl = dl(o.bundleUrl) || dl(o.webAssetsUrl);
+    const mirrorUrl = dl(o.bundleMirrorUrl) || dl(o.webMirrorUrl);
     const rawSha = typeof o.bundleSha256 === 'string' ? o.bundleSha256 : o.webSha256;
     const sha = (typeof rawSha === 'string' ? rawSha.trim().toLowerCase().slice(0, 128) : '');
     return {
       isWebUpdate: true,
       webVersion, latestVersion: webVersion, // banner-compat alias
       bundleUrl, assetsUrl: bundleUrl, // phase-1 alias
+      bundleMirrorUrl: mirrorUrl, mirrorUrl, // staging-mirror alias
       bundleSha256: /^[0-9a-f]{64}$/.test(sha) ? sha : '',
       sha256: /^[0-9a-f]{64}$/.test(sha) ? sha : '', // phase-1 alias
       signature: typeof o.webSignature === 'string' ? o.webSignature.trim().slice(0, 1024) : '',
@@ -333,8 +339,10 @@ export async function bootStaged(decision) {
   }
 }
 
-// ---- download pipeline ----
-async function fetchBytes(url, timeoutMs) {
+// ---- download pipeline (mirror-first: GitHub release attachments serve no
+// ACAO header, so bundleUrl can only ever be fetched by a system browser;
+// the CORS-safe mirror is what in-app staging actually downloads) ----
+async function fetchBytesOnce(url, timeoutMs) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs || 120000);
   try {
@@ -367,19 +375,35 @@ async function fetchBytes(url, timeoutMs) {
   }
 }
 
+async function fetchBytes(urlOrList, timeoutMs) {
+  const urls = (Array.isArray(urlOrList) ? urlOrList : [urlOrList])
+    .filter((u) => typeof u === 'string' && /^https:\/\//.test(u));
+  let firstErr = null;
+  for (const url of urls) {
+    try { return await fetchBytesOnce(url, timeoutMs); }
+    catch (e) { if (!firstErr) firstErr = e; }
+  }
+  throw firstErr || new Error('no-url');
+}
+
 // Download + verify + stage a bundle release. Never throws; always returns a
 // status object. The caller (update-check banner) falls back to the installer
 // download link on any failure — staging is best-effort, never a dead end.
 export async function stageBundle(info) {
   if (!WEB_LOADER_ENABLED) return { ok: false, reason: 'disabled' };
   const v = info && info.webVersion;
-  const url = info && (info.bundleUrl || info.assetsUrl);
+  const primary = info && (info.bundleUrl || info.assetsUrl);
+  const mirror = info && (info.bundleMirrorUrl || info.mirrorUrl);
+  // Mirror first (CORS-safe host); the release attachment is the fallback
+  // (and the manual-download source). At least one must be an https URL.
+  const urls = [mirror, primary].filter((u) => typeof u === 'string' && /^https:\/\//.test(u));
+  const url = urls[0] || '';
   const sha = info && (info.bundleSha256 || info.sha256);
   if (!v || !isNewerWebVersion(runningWebVersion(), v)) return { ok: false, reason: 'not-newer' };
-  if (typeof url !== 'string' || !/^https:\/\//.test(url)) return { ok: false, reason: 'bad-url' };
+  if (!url) return { ok: false, reason: 'bad-url' };
   if (!/^[0-9a-f]{64}$/i.test(String(sha || ''))) return { ok: false, reason: 'bad-sha' };
   let bytes;
-  try { bytes = await fetchBytes(url, 120000); }
+  try { bytes = await fetchBytes(urls, 120000); }
   catch (e) { return { ok: false, reason: 'download-failed' }; }
   if (!(await verifySha256(bytes, sha))) return { ok: false, reason: 'hash-mismatch' };
   let html;

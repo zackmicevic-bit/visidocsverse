@@ -21,12 +21,18 @@
 //   2. Build the bundle: run src/tools/pack-web-assets.mjs (execute_js) — it
 //      bundles src/app.js with esbuild-wasm, inlines DOM+CSS, writes
 //      scratch/bundle-<VER>.html and prints bundleSha256.
-//   3. Upload bundle-<VER>.html to the GitHub release, then deploy version.json
+//   3. Upload bundle-<VER>.html to the GitHub release, upload the SAME file
+//      with upload_file for the CORS-safe mirror, then deploy version.json
 //      (src/site/version.json) with the v2 OTA schema:
-//      {"latestWebVersion":"1.0.23","minShellVersion":"1.0.22",
-//      "bundleUrl":"https://github.com/.../releases/download/1.0.23/bundle-1.0.23.html",
+//      {"latestWebVersion":"1.0.27","minShellVersion":"1.0.22",
+//      "bundleUrl":"https://github.com/.../releases/download/v1.0.27/bundle-1.0.27.html",
+//      "bundleMirrorUrl":"https://user.uploads.dev/file/....html",
 //      "bundleSha256":"<64 hex>","releaseDate":"...","releaseNotes":["..."],
-//      "downloadUrl":"https://github.com/.../releases/latest"}
+//      "downloadUrl":"https://github.com/.../releases/download/v1.0.22/VisiDocsVerse-Setup.exe"}
+//      bundleUrl (GitHub release attachment) has no CORS headers, so in-app
+//      staging downloads bundleMirrorUrl first and only falls back to
+//      bundleUrl; the Download BUTTON uses downloadUrl via system browser
+//      (navigation, no CORS), so it is unaffected either way.
 //      v1 readers (pre-OTA shells) ignore v2 keys and use latestVersion +
 //      downloadUrl; v2 readers prefer latestWebVersion and stage the bundle.
 //      Licensing/trial impact: none — staging touches only visidocsverse.web.*
@@ -35,18 +41,27 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, stagedBootAllowed, stageBundle, requestStagedRestart, runningWebVersion } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.26';
+export const APP_VERSION = '1.0.27';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
 
-// Static file on Vercel (the update feed — merged into the main site repo,
-// so one deployment serves both the website and the updater endpoint).
-// History: 1.0.21 builds briefly pointed at a separate
-// visidocs-updates-site project, but as of 2026-11-10 there is no installed
-// base (no subscribers yet), so that project is retired and this URL is the
-// single feed going forward.
-export const UPDATE_URL = 'https://visidocsverse-site.vercel.app/version.json';
+// Static file on the custom domain (the update feed). The site repo is deployed
+// to Vercel, but since the custom domain went live the *.vercel.app host
+// 308-redirects to the apex — and fetch() CORS requests do NOT survive that
+// redirect (plain navigation does, which is why the vercel.app URL looks fine
+// when pasted into a browser address bar but fails with "Failed to fetch"
+// in-app). So the primary feed is the APEX domain, with CORS-safe mirrors of
+// the same site-repo file behind it (jsdelivr + raw both send ACAO: *).
+// History: 1.0.21 builds pointed at a separate visidocs-updates-site project,
+// retired 2026-11-10; 1.0.22–1.0.26 pointed at the vercel.app URL, which broke
+// the day the apex redirect went live (v26 "Check for updates" proved it).
+export const UPDATE_URL = 'https://visidocsverse.com/version.json';
+export const UPDATE_URLS = [
+  UPDATE_URL,
+  'https://cdn.jsdelivr.net/gh/zackmicevic-bit/visidocsverse-site@main/version.json',
+  'https://raw.githubusercontent.com/zackmicevic-bit/visidocsverse-site/main/version.json',
+];
 
 // What the "copy" button puts on the clipboard: paste it into the mail-app
 // search box to find the original Dodo Payments receipt email, which holds
@@ -112,6 +127,7 @@ function validInfo(o) {
       webVersion: parsed.webVersion,
       isWebUpdate: !!parsed.isWebUpdate,
       assetsUrl: parsed.assetsUrl || '',
+      mirrorUrl: parsed.mirrorUrl || '',
       sha256: parsed.sha256 || '',
       signature: parsed.signature || '',
       minShellVersion: parsed.minShellVersion || '',
@@ -144,24 +160,31 @@ async function versionFetch(url, opts) {
 }
 
 async function fetchLatest() {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => { try { ctrl.abort(); } catch {} }, FETCH_TIMEOUT_MS);
-  try {
-    const res = await versionFetch(UPDATE_URL, {
-      method: 'GET', mode: 'cors', credentials: 'omit',
-      cache: 'no-cache', redirect: 'follow', signal: ctrl.signal,
-    });
-    if (!res) return null;
-    if (!res.ok) { try { lastFetchError = 'HTTP ' + res.status; } catch {} return null; }
-    const parsed = validInfo(await res.json());
-    if (!parsed) { try { lastFetchError = 'bad feed JSON'; } catch {} }
-    return parsed;
-  } catch (e) {
-    try { lastFetchError = String((e && e.message) || e).slice(0, 160); } catch {}
-    return null; // offline / DNS / timeout / bad JSON — all silent
-  } finally {
-    clearTimeout(timer);
+  // Try each feed host in order (apex, then mirrors). Per-host timeout, so a
+  // dead primary costs one FETCH_TIMEOUT_MS, not the whole check.
+  let lastErr = '';
+  for (const url of UPDATE_URLS) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => { try { ctrl.abort(); } catch {} }, FETCH_TIMEOUT_MS);
+    try {
+      const res = await versionFetch(url, {
+        method: 'GET', mode: 'cors', credentials: 'omit',
+        cache: 'no-cache', redirect: 'follow', signal: ctrl.signal,
+      });
+      if (!res) { lastErr = 'empty response'; continue; }
+      if (!res.ok) { lastErr = 'HTTP ' + res.status; continue; }
+      const parsed = validInfo(await res.json());
+      if (!parsed) { lastErr = 'bad feed JSON'; continue; }
+      try { lastFetchError = ''; } catch {}
+      return parsed;
+    } catch (e) {
+      lastErr = String((e && e.message) || e).slice(0, 160);
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  try { lastFetchError = lastErr || 'all feeds failed'; } catch {}
+  return null; // offline / DNS / timeout / bad JSON on every host — all silent
 }
 
 export function dismissedVersion() {
@@ -277,55 +300,108 @@ export async function checkForUpdates(notify) {
   // never a dead Restart button.
   let staged = false;
   try {
-    if (info.isWebUpdate && WEB_LOADER_ENABLED && stagedBootAllowed() && info.bundleUrl && info.bundleSha256) {
+    if (info.isWebUpdate && WEB_LOADER_ENABLED && stagedBootAllowed() && (info.bundleUrl || info.mirrorUrl) && info.bundleSha256) {
       const r = await stageBundle(info);
       staged = !!(r && r.ok);
-    } else if (info.isWebUpdate && WEB_LOADER_ENABLED && info.bundleUrl && loaderBackend() === 'browser') {
-      info.downloadUrl = info.downloadUrl || info.bundleUrl;
+    } else if (info.isWebUpdate && WEB_LOADER_ENABLED && (info.bundleUrl || info.mirrorUrl) && loaderBackend() === 'browser') {
+      info.downloadUrl = info.downloadUrl || info.bundleUrl || info.mirrorUrl;
     }
   } catch {}
   showUpdateBanner(info, notify, { staged });
   return 'shown';
 }
 
+// Manual-check result modal: a persistent centered dialog (NOT a toast — it
+// never auto-dismisses, closing only via ✕ or Close). Three states, each
+// naming the running version so there is no ambiguity:
+//   'current'   — "✓ You have the latest version" + running version.
+//   'available' — new version + notes + running version, with Restart
+//                 (when staged) / Download actions that proxy the banner's.
+//   'failed'    — what went wrong + running version + retry hint.
+//   'unavailable' — the check can't run in this context (preview/browser).
+export function showUpdateCheckModal(kind, info, detail) {
+  const m = document.getElementById('updateCheckModal');
+  if (!m) return false;
+  const t = document.getElementById('ucmTitle');
+  const b = document.getElementById('ucmBody');
+  const dl = document.getElementById('ucmDownload');
+  const rs = document.getElementById('ucmRestart');
+  let running = APP_VERSION;
+  try { running = runningWebVersion(); } catch {}
+  if (dl) dl.hidden = true;
+  if (rs) rs.hidden = true;
+  if (kind === 'current') {
+    if (t) t.textContent = '✓ You have the latest version';
+    if (b) b.innerHTML = `<div>Visi|Docsverse ${esc(running)} is up to date — no update needed.</div><div class="ucm-ver">Checked just now against the update feed.</div>`;
+  } else if (kind === 'available' && info) {
+    const staged = !!(info && info._staged);
+    if (t) t.textContent = `Version ${info.latestVersion} is ready`;
+    if (b) {
+      const bits = [];
+      bits.push(`<div>You have ${esc(running)}.</div>`);
+      bits.push(`<div class="ucm-ver">${staged
+        ? 'Press Restart to apply it — no reinstall.'
+        : 'The quick update did not work — press Download instead.'}</div>`);
+      b.innerHTML = bits.join('');
+    }
+    // Restart-only by design: Download appears solely as a fallback when
+    // staging failed, so the normal case is one button, one click.
+    if (dl && !staged && info.downloadUrl) dl.hidden = false;
+    if (rs && staged) rs.hidden = false;
+  } else if (kind === 'unavailable') {
+    if (t) t.textContent = 'Update check unavailable';
+    if (b) b.innerHTML = `<div>Software update only runs in the installed desktop app (running: ${esc(running)}).</div>`;
+  } else {
+    if (t) t.textContent = 'Update check failed';
+    if (b) b.innerHTML = `<div>Could not reach the update feed${detail ? ` (${esc(detail)})` : ' — are you online?'}.</div><div class="ucm-ver">You have Visi|Docsverse ${esc(running)}. Check your connection and press Check for updates again — this window stays until you close it.</div>`;
+  }
+  m.hidden = false;
+  return true;
+}
+
+export function hideUpdateCheckModal() {
+  const m = document.getElementById('updateCheckModal');
+  if (m) m.hidden = true;
+}
+
 // Manual check (License-section button): the same pipeline as the automatic
-// check, but it always reports the outcome in a toast instead of failing
-// silent — the diagnostic path when the auto banner never shows. An explicit
-// click also overrides a recorded dismissal for that version.
+// check, but it ALWAYS reports the outcome in the persistent modal instead
+// of failing silent — the diagnostic path when the auto banner never shows.
+// An explicit click also overrides a recorded dismissal for that version.
 export async function manualUpdateCheck(notify) {
-  const say = (m) => { try { (notify || (() => {}))(m); } catch {} };
+  void notify; // outcome goes to the persistent modal, never a toast
   try { lastFetchError = ''; } catch {}
   let running = '';
   try { running = runningWebVersion(); } catch { running = APP_VERSION; }
   if (!needsUpdateCheck()) {
-    say(`Update check unavailable here (backend: ${loaderBackend()}, running: ${running})`);
+    showUpdateCheckModal('unavailable');
     return 'skipped';
   }
   let info = null;
   try { info = await fetchLatest(); } catch (e) { info = null; }
   if (!info) {
-    const why = lastUpdateFetchError();
-    say(`Update check failed${why ? ' (' + why + ')' : ' — are you online?'} (running: ${running})`);
+    showUpdateCheckModal('failed', null, lastUpdateFetchError());
     return 'invalid';
   }
   const newer = (info.isWebUpdate && WEB_LOADER_ENABLED)
     ? isNewerWebVersion(running, info.webVersion || info.latestVersion)
     : isNewerVersion(running, info.latestVersion);
   if (!newer) {
-    say(`You're up to date (running: ${running})`);
+    showUpdateCheckModal('current');
     return 'current';
   }
   let staged = false;
   try {
-    if (info.isWebUpdate && WEB_LOADER_ENABLED && stagedBootAllowed() && info.bundleUrl && info.bundleSha256) {
+    if (info.isWebUpdate && WEB_LOADER_ENABLED && stagedBootAllowed() && (info.bundleUrl || info.mirrorUrl) && info.bundleSha256) {
       const r = await stageBundle(info);
       staged = !!(r && r.ok);
-      if (!staged) say(`Update found (${info.latestVersion}) but staging failed (${(r && r.reason) || 'download?'}) — use Download instead`);
-    } else if (info.isWebUpdate && WEB_LOADER_ENABLED && info.bundleUrl && loaderBackend() === 'browser') {
-      info.downloadUrl = info.downloadUrl || info.bundleUrl;
+    } else if (info.isWebUpdate && WEB_LOADER_ENABLED && (info.bundleUrl || info.mirrorUrl) && loaderBackend() === 'browser') {
+      info.downloadUrl = info.downloadUrl || info.bundleUrl || info.mirrorUrl;
     }
   } catch {}
-  showUpdateBanner(info, notify, { staged });
+  try { info._staged = staged; } catch {}
+  showUpdateBanner(info, null, { staged }); // modal carries the message; no toast
+  showUpdateCheckModal('available', info);
   return 'shown';
 }
 
@@ -387,7 +463,7 @@ export function initUpdateChecker(notify, hooks) {
     if (dlb && !dlb.dataset.wired) {
       dlb.dataset.wired = '1';
       dlb.onclick = async () => {
-        const url = dlb.dataset.url || 'https://visidocsverse-site.vercel.app/';
+        const url = dlb.dataset.url || 'https://visidocsverse.com/';
         try {
           if (window.__TAURI__) {
             try {
@@ -400,6 +476,22 @@ export function initUpdateChecker(notify, hooks) {
       };
     }
     window.addEventListener('resize', () => { try { placeUpdateBanner(); } catch {} });
+    // Manual-check modal wiring (persistent dialog — closes only via ✕/Close;
+    // Download/Restart proxy the banner's buttons so there is one handler each).
+    const xc = document.getElementById('ucmClose');
+    if (xc && !xc.dataset.wired) { xc.dataset.wired = '1'; xc.onclick = () => hideUpdateCheckModal(); }
+    const okb = document.getElementById('ucmOk');
+    if (okb && !okb.dataset.wired) { okb.dataset.wired = '1'; okb.onclick = () => hideUpdateCheckModal(); }
+    const udl = document.getElementById('ucmDownload');
+    if (udl && !udl.dataset.wired) {
+      udl.dataset.wired = '1';
+      udl.onclick = () => { try { const b = document.getElementById('updateDownloadBtn'); if (b) b.click(); } catch {} };
+    }
+    const urs = document.getElementById('ucmRestart');
+    if (urs && !urs.dataset.wired) {
+      urs.dataset.wired = '1';
+      urs.onclick = () => { try { const b = document.getElementById('updateRestartBtn'); if (b) b.click(); } catch {} };
+    }
   }
   if (!needsUpdateCheck()) return;
   // non-blocking by construction: late, async, and silent on failure.

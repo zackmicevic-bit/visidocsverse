@@ -2105,6 +2105,20 @@
   #updateNotes li { margin:2px 0; }
   #updateBanner .rowbtns { margin-top:8px; }
   .upb-hint { font-size:10.5px; color:var(--mut); margin-top:6px; line-height:1.5; }
+  /* manual update-check result: a persistent centered modal (unlike the auto
+     toast/banner it never auto-dismisses — it stays until ✕ or Close) */
+  #updateCheckModal { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:315; width:min(430px,94vw); padding:18px 20px; }
+  #updateCheckModal[hidden] { display:none; }
+  .ucm-head { display:flex; align-items:center; gap:8px; }
+  #ucmTitle { flex:1; margin:0; font-size:15px; font-weight:700; color:var(--sun); }
+  #ucmClose { background:none; border:none; color:inherit; cursor:pointer; font-size:14px; line-height:1; opacity:.7; padding:0 0 0 4px; }
+  #ucmClose:hover { opacity:1; }
+  #ucmBody { font-size:13px; line-height:1.65; color:var(--txt); margin:10px 0 2px; }
+  #ucmBody .upb-date { font-size:11px; color:var(--mut); }
+  #ucmBody ul { margin:6px 0 2px; padding-left:18px; }
+  #ucmBody li { margin:2px 0; }
+  #ucmBody .ucm-ver { margin-top:8px; font-size:12px; color:var(--mut); }
+  #updateCheckModal .rowbtns { margin-top:14px; }
   #confirmSkip { display:flex; align-items:center; gap:7px; margin-top:12px; font-size:12px; color:var(--mut); cursor:pointer; }
   #confirmSkip[hidden] { display:none; }
   #confirmSkip input { accent-color:var(--acc); }
