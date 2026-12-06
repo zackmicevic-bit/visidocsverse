@@ -411,20 +411,34 @@ export async function deactivateLicenseKey() {
 // Plain fetch first (Dodo's public endpoints send CORS headers for client
 // use). Inside Tauri, fall back to the http plugin's fetch, which is not
 // bound by WebView CORS, so activation works regardless.
+// TIMEOUT (v46): a hung license call used to stall boot forever (pill frozen
+// at boot:module, empty canvas, dead buttons — the vault loads after the
+// license gate). Every call here now fails soft within ~20s so boot always
+// falls through to the offline/grace path instead of hanging.
 let tauriHttpFetch = null;
-async function dodoFetch(url, opts) {
+async function dodoFetch(url, opts, timeoutMs) {
+  const ms = (typeof timeoutMs === 'number' && timeoutMs > 0) ? timeoutMs : 20000;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => { try { ctrl.abort(); } catch {} }, ms);
   try {
-    return await fetch(url, opts);
-  } catch (firstErr) {
     try {
-      if (!window.__TAURI__) throw firstErr;
-      if (!tauriHttpFetch) {
-        const mod = await import('https://esm.sh/@tauri-apps/plugin-http@2');
-        tauriHttpFetch = mod.fetch;
+      return await fetch(url, { ...opts, signal: ctrl.signal });
+    } catch (firstErr) {
+      try {
+        if (!window.__TAURI__) throw firstErr;
+        if (!tauriHttpFetch) {
+          const mod = await import('https://esm.sh/@tauri-apps/plugin-http@2');
+          tauriHttpFetch = mod.fetch;
+        }
+        return await Promise.race([
+          tauriHttpFetch(url, { ...opts, headers: (opts && opts.headers) || {} }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('dodo-timeout')), ms)),
+        ]);
+      } catch {
+        throw firstErr;
       }
-      return await tauriHttpFetch(url, { ...opts, headers: opts.headers });
-    } catch {
-      throw firstErr;
     }
+  } finally {
+    clearTimeout(timer);
   }
 }
