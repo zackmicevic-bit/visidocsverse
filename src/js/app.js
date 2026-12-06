@@ -52,9 +52,9 @@ import { decideBoot, BUNDLED_WEB_VERSION, markBootOk, requestStagedRestart, runn
 // Staged-boot gate (OTA): when a staged bundle is newer than the version
 // actually running here, flag it and abort BEFORE any bridge listener
 // registration — the swapper module tag at the end of index.html
-// navigates to the staged bundle next (v42: same-origin blob: navigation —
-// WebView2 systems in the field silently refuse to execute
-// document.write-inserted scripts, leaving a painted-but-dead document),
+// applies the staged bundle in place next (v44: same-document CSS + DOM +
+// module swap — no navigation, so the one-time Neutralino token stays valid
+// and the swapped-in module's init is the first and only init),
 // and a stale second boot would double-register guards (data loss). The
 // STAGED-BOOT error is filtered from the boot overlay in index.html.
 // Running-version aware: inside an already swapped boot
@@ -3877,7 +3877,7 @@ function syncHv() {
   const b = $('#hvBtn');
   if (!b) return;
   b.classList.toggle('on', hoverPrev);
-  b.textContent = 'Hover peek';
+  b.textContent = 'Hover peek ◆'; // v45 canary: diamond proves the in-place OTA swap landed (rewritten here every boot, so it survives syncHv)
   b.title = hoverPrev ? 'Hover highlight on — hovering a body lights up its row (click to turn off)' : 'Hover highlight off — hovering a body does nothing (click to turn on)';
 }
 // bottom pill "Tethers" button: show/hide the tether lines only (bodies always stay).

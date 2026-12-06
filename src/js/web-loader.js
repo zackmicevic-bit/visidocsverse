@@ -10,11 +10,16 @@
 //
 // The loader stages bundles in IndexedDB (same tech as the image sidecar —
 // works in Tauri, Neutralino and plain browsers; no native code, no new
-// permissions, no admin prompts). On the next launch the boot shell
-// document.writes the staged bundle into the SAME document/origin, so
-// localStorage, IndexedDB vaults, and the native bridges (Neutralino,
-// __TAURI_INTERNALS__) all survive untouched. The origin never changes —
-// that is the whole trick, and why no Rust/config change was needed.
+// permissions, no admin prompts). On the next launch the boot shell applies
+// the staged bundle IN PLACE to the live document (CSS + DOM + app module),
+// so the Window — and with it the one-time Neutralino token + live bridge,
+// the origin, localStorage, IndexedDB vaults and native bridges — all
+// survive untouched. No navigation, no document.open/write, no reload loop:
+// the swapped-in module's Neutralino.init is the first and only init in
+// this Window, so the token stays valid. (History: document.write swaps
+// <=v41 left field WebView2 builds with a painted-but-dead document;
+// blob:-navigation swaps v42/43 booted fine but died at bridge re-init with
+// NE_CL_IVCTOKN — a second Window can never re-use the one-time token.)
 //
 // Crash safety: before swapping, the loader records a boot marker; the staged
 // app clears it via markBootOk() once booted. A stale marker — or 3 straight
@@ -32,10 +37,10 @@ export const WEB_LOADER_ENABLED = true;
 
 // Code version of THIS module copy. The version actually booted is
 // window.__runningWebVersion (set by the swap, else falls back to this).
-export const WEB_VERSION = '1.0.43';
+export const WEB_VERSION = '1.0.45';
 // Baked boot-shell version. ALSO baked into index.html's inline boot script —
 // src/tools/pack-web-assets.mjs fails loud if the two drift apart.
-export const BUNDLED_WEB_VERSION = '1.0.43';
+export const BUNDLED_WEB_VERSION = '1.0.45';
 
 const CUR = 'visidocsverse.web.current.v1';   // {version, sha256} staged-ready pointer
 const BAK = 'visidocsverse.web.backup.v1';    // previous pointer (rollback target)
@@ -306,10 +311,11 @@ export function shellIndexUrl() {
   return shellRootUrl() + 'index.html';
 }
 
-// Async half of the swap (v42: same-origin blob: NAVIGATION, not
-// document.write — WebView2 systems in the field silently refuse to execute
-// document.write-inserted scripts, leaving a fully-painted but permanently
-// dead document; navigation is a first-class document load everywhere).
+// Async half of the swap (v44: SAME-DOCUMENT in-place swap, not navigation
+// and not document.write — the staged bundle's CSS + DOM + app module are
+// applied to the live shell document, so the Window (one-time Neutralino
+// token + live bridge, origin, storage, vault) survives untouched and the
+// swapped-in module's Neutralino.init is the first and only init).
 // The sync half lives inline in index.html so the bundled app module can
 // abort before registering anything; imported dynamically by the inline
 // script only when decideBoot() pointed at staged.
@@ -326,13 +332,9 @@ export async function bootStaged(decision) {
         d.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0d1117;color:#dbe4f5;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;font:13px/1.6 system-ui,sans-serif;padding:24px;text-align:center;white-space:pre-wrap;';
         document.body.appendChild(d);
       }
-      d.textContent = 'Staged update could not start (' + msg + '). Your documents are safe.\n';
-      const btn = document.createElement('button');
-      btn.textContent = 'Boot bundled version instead';
-      btn.style.cssText = 'background:rgba(95,157,255,.2);color:#dbe4f5;border:1px solid rgba(120,150,200,.4);border-radius:8px;padding:8px 16px;font-size:13px;cursor:pointer;';
-      btn.onclick = () => { try { lsSet(CUR, lsGet(BAK)); lsSet(BOOT, null); } catch {} location.reload(); };
-      d.appendChild(btn);
+      d.textContent = 'Staged update could not start (' + msg + '). Your documents are safe — reloading the current version in a few seconds.\n';
       if (detail) { const p = document.createElement('div'); p.style.opacity = '.6'; p.textContent = String(detail).slice(0, 200); d.appendChild(p); }
+      setTimeout(() => { try { location.reload(); } catch {} }, 4000);
     } catch {}
     return { ok: false, reason: msg };
   };
@@ -346,25 +348,8 @@ export async function bootStaged(decision) {
       if (!(await verifySha256(bytes, decision.sha256))) return fail('hash-mismatch');
     }
     if (!rec.html.includes('__VDL_BUNDLE__')) return fail('not-a-bundle');
-    const root = shellRootUrl();
-    if (!/^https?:\/\//.test(root)) return fail('bad-shell-root');
     const shell = loaderBackend();
-    let html = rec.html;
-    if (shell === 'neutralino') html = neutralinoize(html);
-    // The blob: document inherits this origin (storage, bridge host), but has
-    // no usable base URL of its own: pin every relative URL (assets, vendor,
-    // worker/data) to the shell root, stamp the running version, and load a
-    // fresh bridge client (fresh window = fresh one-time token).
-    const head = '<head><base href="' + root + '">'
-      + '<script>window.__runningWebVersion="' + String(decision.version).replace(/"/g, '') + '";'
-      + 'try{var __hbN=0;var __hbIv=setInterval(function(){try{localStorage.setItem("visidocsverse.web.swapHb",String(Date.now()));}catch(e){} if(++__hbN>30){try{clearInterval(__hbIv);}catch(x){}}},2000);}catch(e){}</scr' + 'ipt>'
-      + '<script src="' + root + 'src/js/neutralino.js"></scr' + 'ipt>';
-    if (html.includes('<head>')) html = html.replace('<head>', head);
-    else return fail('no-head');
-    // Staged bundles resolve engine loads + worker/data bases at the install,
-    // same-origin, per shell (kept for the non-<base> fallback paths).
-    try { window.__VDL_VBASE = vendorBaseOverrideFor(shell); } catch {}
-    // Consecutive-attempt counting: a crash-looping bundle navigates again on
+    // Consecutive-attempt counting: a crash-looping bundle swaps again on
     // each load and bumps this; decideBoot reverts at 3 with no last-good.
     let attempts = 1;
     try {
@@ -372,13 +357,53 @@ export async function bootStaged(decision) {
       if (prev && prev.version === decision.version) attempts = (prev.attempts || 1) + 1;
     } catch {}
     try { lsSet(BOOT, { version: decision.version, token: Math.random().toString(36).slice(2), at: Date.now(), attempts }); } catch {}
-    let url = '';
+    // Split the bundle (pack-web-assets.mjs composition: single <style>,
+    // then <body> DOM up to the VDLBUNDLE marker, then one module script).
+    // Searches run in document order so CSS text can never confuse them.
+    const html = rec.html;
+    const styleA = html.indexOf('<style>');
+    const styleB = styleA >= 0 ? html.indexOf('</style>', styleA) : -1;
+    const bodyA = styleB >= 0 ? html.indexOf('<body>', styleB) : -1;
+    const bodyB = bodyA >= 0 ? html.indexOf('<!-- VDLBUNDLE', bodyA) : -1;
+    const modA = bodyB >= 0 ? html.indexOf('<script type="module">', bodyB) : -1;
+    const modB = modA >= 0 ? html.lastIndexOf('</script>') : -1;
+    if (styleA < 0 || styleB < 0 || bodyA < 0 || bodyB < 0 || modA < 0 || modB < 0 || !(modA < modB)) return fail('bad-bundle-shape');
+    const css = html.slice(styleA + '<style>'.length, styleB);
+    let bodyDom = html.slice(bodyA + '<body>'.length, bodyB);
+    const js = html.slice(modA + '<script type="module">'.length, modB);
+    if (!js || js.length < 100000) return fail('bad-bundle-js');
+    if (/<script/i.test(bodyDom)) return fail('bundle-body-script');
+    if (shell === 'neutralino') bodyDom = neutralinoize(bodyDom);
+    // Stamp the running version + module base BEFORE the module runs (the
+    // re-executed gate reads both and stands down).
+    try { window.__runningWebVersion = decision.version; } catch {}
+    try { window.__VDL_VBASE = vendorBaseOverrideFor(shell); } catch {}
+    // CSS: swap the whole sheet shape (workspace inline <style> and desktop
+    // external css link both collapse to one tagged <style>).
     try {
-      const blob = new Blob([html], { type: 'text/html' });
-      url = URL.createObjectURL(blob);
-    } catch (e) { return fail('blob-failed', (e && e.message) || e); }
-    if (!/^blob:/.test(url)) return fail('bad-blob-url');
-    location.href = url;
+      const head = document.head || document.getElementsByTagName('head')[0];
+      if (!head) return fail('no-head');
+      const st = document.createElement('style');
+      st.id = 'vdl-swapped-style';
+      st.textContent = css;
+      const old = head.querySelector('#vdl-swapped-style');
+      if (old && old.parentNode) old.parentNode.replaceChild(st, old);
+      else {
+        const cur = head.querySelector('style') || head.querySelector('link[rel="stylesheet"]');
+        if (cur && cur.parentNode) cur.parentNode.replaceChild(st, cur);
+        else head.insertBefore(st, head.firstChild);
+      }
+    } catch (e) { return fail('css-swap-failed', (e && e.message) || e); }
+    // DOM (the bundle body is script-free — innerHTML executes nothing).
+    try { document.body.innerHTML = bodyDom; } catch (e) { return fail('dom-swap-failed', (e && e.message) || e); }
+    // App module: script-element insertion executes in every WebView2 build
+    // (the document.write path that died in the field is never used).
+    try {
+      const s = document.createElement('script');
+      s.type = 'module';
+      s.textContent = js;
+      document.body.appendChild(s);
+    } catch (e) { return fail('module-swap-failed', (e && e.message) || e); }
     return { ok: true, version: decision.version };
   } catch (e) {
     return fail('exception', (e && e.message) || e);
