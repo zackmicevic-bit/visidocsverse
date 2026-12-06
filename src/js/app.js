@@ -46,6 +46,54 @@ bootStage('module');
 // its overlay if it already painted.
 try { clearTimeout(window.__bootTimer); var __bs = document.getElementById('bootStall'); if (__bs) __bs.remove(); } catch (e) {}
 try { clearTimeout(window.__swapWatch); } catch (e) {} // staged-boot watchdog (bundle slim script): the module is running, stand down
+// Pre-touch store canary (v52): the frozen-shell wedge kills the thread on the
+// FIRST synchronous localStorage touch (the gate's readCurrentPointer below),
+// which also disarms every timer/box diagnostic (cleared above, and the wedged
+// module blocks the loader script behind it in document order). So before ANY
+// storage touch, prove the store answers — from a sacrificial thread. A
+// same-origin srcdoc iframe touches a probe key in ITS context and posts back;
+// the parent only waits with a timeout and never touches storage itself.
+// Healthy stores answer in milliseconds; a wedged store takes the iframe's
+// thread with it while the parent timer still fires — then we paint the repair
+// overlay instead of freezing, and abort the module by THROWING (not hanging,
+// so the loader script still runs and the overlay persists).
+const __storeDead = await new Promise((resolve) => {
+  let done = false;
+  let fr = null;
+  const end = (dead) => {
+    if (done) return; done = true;
+    try { clearTimeout(timer); } catch (e) {}
+    try { window.removeEventListener('message', onMsg); } catch (e) {}
+    resolve(dead);
+  };
+  const onMsg = (e) => {
+    try {
+      if (fr && e && e.source === fr.contentWindow && typeof e.data === 'string' && e.data.indexOf('vdprobe:') === 0)
+        end(e.data !== 'vdprobe:ok');
+    } catch (e2) {}
+  };
+  const timer = setTimeout(() => end(true), 3500);
+  try {
+    window.addEventListener('message', onMsg);
+    fr = document.createElement('iframe');
+    fr.setAttribute('aria-hidden', 'true');
+    fr.style.cssText = 'position:fixed;width:1px;height:1px;left:-10px;top:-10px;border:0;opacity:0;pointer-events:none;';
+    fr.srcdoc = '<script>try{localStorage.setItem("visidocsverse.probe","1");localStorage.removeItem("visidocsverse.probe");parent.postMessage("vdprobe:ok","*")}catch(e){try{parent.postMessage("vdprobe:fail","*")}catch(x){}}<\/script>';
+    document.body.appendChild(fr);
+  } catch (e) { end(true); }
+});
+if (__storeDead) {
+  try {
+    document.title = 'VisiDocsVerse [STORE WEDGED]';
+    const ov = document.createElement('div');
+    ov.id = 'storeWedge';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0d1117;color:#ffe1a0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;font:14px/1.6 system-ui,sans-serif;padding:28px;text-align:center;white-space:pre-wrap;';
+    ov.textContent = 'The app\u2019s local data store stopped responding (profile wedge) — so the app stopped BEFORE touching it. Your documents are safe.\n\nRecover in 1 minute:\n1. Close this window.\n2. Start menu \u2192 VisiDocsverse \u2192 "Repair frozen app" (or run Repair-VisiDocsVerse.bat from the install folder).\n3. Relaunch.\n\n(Technicians: ' + (window.__runningWebVersion || BUNDLED_WEB_VERSION || '?') + ' · first-touch probe timed out)';
+    document.body.appendChild(ov);
+  } catch (e) {}
+  throw new Error('STORE-WEDGED: localStorage probe timed out — repair overlay shown');
+}
+try { const __pf = document.querySelector('iframe[srcdoc]'); if (__pf) __pf.remove(); } catch (e) {}
 import { initUpdateChecker, checkForUpdates, manualUpdateCheck, showUpdateBanner, hideUpdateBanner, APP_VERSION, WEB_VERSION, needsUpdateCheck } from './update-check.js';
 import { trialStatus, trialEndDate, TRIAL_DAYS } from './trial.js';
 import { origPut, origGet, origKeys, origDelete } from './origstore.js';

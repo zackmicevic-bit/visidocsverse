@@ -37,10 +37,10 @@ export const WEB_LOADER_ENABLED = true;
 
 // Code version of THIS module copy. The version actually booted is
 // window.__runningWebVersion (set by the swap, else falls back to this).
-export const WEB_VERSION = '1.0.51';
+export const WEB_VERSION = '1.0.52';
 // Baked boot-shell version. ALSO baked into index.html's inline boot script —
 // src/tools/pack-web-assets.mjs fails loud if the two drift apart.
-export const BUNDLED_WEB_VERSION = '1.0.51';
+export const BUNDLED_WEB_VERSION = '1.0.52';
 
 const CUR = 'visidocsverse.web.current.v1';   // {version, sha256} staged-ready pointer
 const BAK = 'visidocsverse.web.backup.v1';    // previous pointer (rollback target)
@@ -527,10 +527,20 @@ export async function stageBundle(info) {
 // documents (v42+ swaps) can never reload themselves (the blob URL is gone
 // after a reload), so they navigate home to the shell instead — the shell
 // gate re-swaps straight into the staged version when one is still pending.
-export function requestStagedRestart(isCleanFn) {
+export async function requestStagedRestart(isCleanFn) {
   try {
     if (typeof isCleanFn === 'function' && !isCleanFn()) return { ok: false, reason: 'dirty' };
   } catch { return { ok: false, reason: 'dirty' }; }
+  // Safe-reload (v52): the Restart freeze wedged the profile's store between a
+  // healthy staging and the next boot — a reload racing an in-flight
+  // localStorage flush. Force the flush through (sentinel round-trip) and
+  // yield so pending commits land BEFORE the reload tears the store down.
+  try {
+    try { localStorage.setItem('visidocsverse.web.flush.v1', JSON.stringify({ at: Date.now() })); } catch {}
+    try { localStorage.getItem('visidocsverse.web.flush.v1'); } catch {}
+    try { lsGet(CUR); } catch {}
+    await new Promise((r) => setTimeout(r, 700));
+  } catch {}
   try {
     if (String((() => { try { return location.protocol; } catch (e) { return ''; } })() || '') === 'blob:') location.href = shellIndexUrl();
     else location.reload();
