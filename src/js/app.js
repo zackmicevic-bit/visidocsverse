@@ -17,10 +17,26 @@ bootStage('module');
 // Module is running: cancel the inline stall watchdog (index.html) and drop
 // its overlay if it already painted.
 try { clearTimeout(window.__bootTimer); var __bs = document.getElementById('bootStall'); if (__bs) __bs.remove(); } catch (e) {}
-import { initUpdateChecker, checkForUpdates, showUpdateBanner, hideUpdateBanner, APP_VERSION, needsUpdateCheck } from './update-check.js';
+import { initUpdateChecker, checkForUpdates, showUpdateBanner, hideUpdateBanner, APP_VERSION, WEB_VERSION, needsUpdateCheck } from './update-check.js';
 import { trialStatus, trialEndDate, TRIAL_DAYS } from './trial.js';
 import { origPut, origGet, origKeys, origDelete } from './origstore.js';
 import { diskUsable, diskVaultDir, diskPut, diskGetBlob, diskDelete, diskListKeys, diskVaultLabel } from './diskvault.js';
+import { decideBoot, BUNDLED_WEB_VERSION, markBootOk, requestStagedRestart, runningWebVersion, loaderBackend } from './web-loader.js';
+
+// Staged-boot gate (OTA): when a staged bundle is newer than the version
+// actually running here, flag it and abort BEFORE any bridge listener
+// registration — the swapper module tag at the end of index.html
+// document.writes the staged bundle next, and a stale second boot would
+// double-register guards (data loss). The STAGED-BOOT error is filtered from
+// the boot overlay in index.html. Running-version aware: inside an already
+// swapped boot (__runningWebVersion set pre-write) this is a no-op.
+try {
+  var __stagedDecision = decideBoot((() => { try { return window.__runningWebVersion || BUNDLED_WEB_VERSION; } catch (e) { return BUNDLED_WEB_VERSION; } })());
+  if (__stagedDecision) {
+    try { window.__stagedBoot = __stagedDecision; } catch (e) {}
+    throw new Error('STAGED-BOOT: staged bundle ' + __stagedDecision.version + ' takes over');
+  }
+} catch (e) { if (e && /STAGED-BOOT/.test(String((e && e.message) || ''))) throw e; }
 
 // Neutralino desktop shell: init the client API, then handle the window's X
 // button with an OS-level save guard. Requires in neutralino.config.json:
@@ -195,7 +211,7 @@ let exitCommitted = false; // a guard save finished clean and exit was requested
 // the latch via markBackupDirty, so the guard stays exact.
 let gatesOk = false; // boot gates (EULA + license) passed: the guard never fires
 // before this, so X during first-run activation exits cleanly with no popup.
-const BUILD_TAG = 'g12'; // one-build diagnostic stamp: guard pane + save/exit
+const BUILD_TAG = 'g13'; // one-build diagnostic stamp: guard pane + save/exit
 // toasts carry it, so a screenshot proves which build is actually installed.
 let lastGuardNote = ''; // breadcrumb of the last guard step (saved ok / save
 // failed + reason / exit requested) — surfaced in the pane message so a
@@ -292,6 +308,7 @@ const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 // it shares the page origin (desktop export, static servers, file://), else
 // fall back to the preview's page-relative src/vendor/ layout.
 function vendorBase() {
+  try { if (window.__vendorBaseOverride) return new URL(String(window.__vendorBaseOverride), location.href).href; } catch {}
   try {
     const m = new URL('./vendor/', import.meta.url);
     if (m.origin === location.origin) return m.href;
@@ -10146,7 +10163,8 @@ async function boot() {
   // version checker (desktop shells only — silent in the web preview): one
   // anonymous GET of version.json a few seconds after startup; a banner shows
   // only when a strictly newer version is published. Never blocks, never nags.
-  try { initUpdateChecker(toast); } catch {}
+  try { initUpdateChecker(toast, { isClean: () => { try { return !needsBackupGuard(); } catch (e) { return true; } } }); } catch {}
+  try { markBootOk(); } catch {} // staged OTA boot reporting: clears the boot marker, records last-good
   // license status + deactivate (left panel): shows which credential holds
   // this machine (Dodo email / key-file email / none) and offers a clean
   // seat move — clearing both caches then re-running the gate, which
@@ -14243,7 +14261,7 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
     if (!f) return;
     await absorbMasterIntoCanvas(f);
   };
-            window.__visidocsverse = { get uni() { return uni; }, get unis() { return unis; }, get thematicThemes() { return thematicThemes; }, ren, vault, rebuild, rebuildAllTabs, entangleSync, renderTabs, switchCanvas, closeCanvas, removeFromCanvas, deleteEverywhere, removeAllFromCanvas, removeIdsFromCanvas, removeUniverseFromCanvas, toggleAssoc: (...a) => vault.toggleAssoc(...a), confirmDlg, infoDlg, openPickModal, setLog, syncIntakeLog, openSrcPop, closeSrcPop, srcSection, buildBackupObject, applyBackupObject, mergeBackupObject, looksLikeBackup, countBackupDocs, collectHandoffData, renderHandoffText, openHandoffModal, setNotes, renderNotesPane, restoreMasterFromFile, absorbMasterIntoCanvas, ingestFiles, getDropFiles, nativeFolderImport, readFileAsText, intakeAllowed, cleanName, deleteTag, deleteTagEverywhere, mergeTags, renameTag, renameTagConfirm, openTagRenameEditor, openTagPop, closeTagPop, openHowStart, closeHowStart, downloadUserManual, showCloseGuardPane, hideCloseGuardPane, needsBackupGuard, markBackupDirty, exitAppNow, showAssoc, hideAssoc, showAssocAll, clearAssoc, focusAssocDoc, toggleSnapCenter, get snapCenter() { return snapCenter; }, saveAllProjects, lastLoadError: null, lastLoadInfo: null, get activeId() { return activeId; }, defocusSun, getNote, saveNote, deleteNote, getThematicWhole, wholeVisidocsverseDocs, get thematicWhole() { return thematicWhole; }, get wholeThemes() { return wholeThemes; }, get helpTexts() { return { ...helpTexts }; }, openHelpEditor, helpEditAllowed, DEFAULT_HELP, eula: { accepted: () => eulaAccepted(), show: () => showEulaModal() }, update: { version: APP_VERSION, gate: () => needsUpdateCheck(), check: (n) => checkForUpdates(n || toast), show: (info, n) => showUpdateBanner(info, n || toast), hide: (r) => hideUpdateBanner(r !== false) }, get lastSeed() { return lastSeedCount; }, license: { verify: (t) => verifyLicenseKey(t), gate: () => needsLicenseGate(), show: (note) => showLicenseModal(note), dodoStartup: () => verifyLicenseOnStartup(), dodoActivate: (k, n) => activateLicenseKey(k, n), dodoDeactivate: () => deactivateLicenseRemote(), trial: { status: () => trialStatus(), endDate: (s) => trialEndDate(s), days: TRIAL_DAYS, readonly: () => isTrialReadOnly(), paywall: () => openTrialPaywall(), subscribe: () => openSubscribePage(), expiredModal: (st) => showTrialExpiredModal(st) } } };
+            window.__visidocsverse = { get uni() { return uni; }, get unis() { return unis; }, get thematicThemes() { return thematicThemes; }, ren, vault, rebuild, rebuildAllTabs, entangleSync, renderTabs, switchCanvas, closeCanvas, removeFromCanvas, deleteEverywhere, removeAllFromCanvas, removeIdsFromCanvas, removeUniverseFromCanvas, toggleAssoc: (...a) => vault.toggleAssoc(...a), confirmDlg, infoDlg, openPickModal, setLog, syncIntakeLog, openSrcPop, closeSrcPop, srcSection, buildBackupObject, applyBackupObject, mergeBackupObject, looksLikeBackup, countBackupDocs, collectHandoffData, renderHandoffText, openHandoffModal, setNotes, renderNotesPane, restoreMasterFromFile, absorbMasterIntoCanvas, ingestFiles, getDropFiles, nativeFolderImport, readFileAsText, intakeAllowed, cleanName, deleteTag, deleteTagEverywhere, mergeTags, renameTag, renameTagConfirm, openTagRenameEditor, openTagPop, closeTagPop, openHowStart, closeHowStart, downloadUserManual, showCloseGuardPane, hideCloseGuardPane, needsBackupGuard, markBackupDirty, exitAppNow, showAssoc, hideAssoc, showAssocAll, clearAssoc, focusAssocDoc, toggleSnapCenter, get snapCenter() { return snapCenter; }, saveAllProjects, lastLoadError: null, lastLoadInfo: null, get activeId() { return activeId; }, defocusSun, getNote, saveNote, deleteNote, getThematicWhole, wholeVisidocsverseDocs, get thematicWhole() { return thematicWhole; }, get wholeThemes() { return wholeThemes; }, get helpTexts() { return { ...helpTexts }; }, openHelpEditor, helpEditAllowed, DEFAULT_HELP, eula: { accepted: () => eulaAccepted(), show: () => showEulaModal() }, update: { version: APP_VERSION, gate: () => needsUpdateCheck(), check: (n) => checkForUpdates(n || toast), show: (info, n) => showUpdateBanner(info, n || toast), hide: (r) => hideUpdateBanner(r !== false), webVersion: WEB_VERSION, running: () => runningWebVersion(), backend: () => loaderBackend(), restart: () => requestStagedRestart(() => { try { return !needsBackupGuard(); } catch (e) { return true; } }) }, get lastSeed() { return lastSeedCount; }, license: { verify: (t) => verifyLicenseKey(t), gate: () => needsLicenseGate(), show: (note) => showLicenseModal(note), dodoStartup: () => verifyLicenseOnStartup(), dodoActivate: (k, n) => activateLicenseKey(k, n), dodoDeactivate: () => deactivateLicenseRemote(), trial: { status: () => trialStatus(), endDate: (s) => trialEndDate(s), days: TRIAL_DAYS, readonly: () => isTrialReadOnly(), paywall: () => openTrialPaywall(), subscribe: () => openSubscribePage(), expiredModal: (st) => showTrialExpiredModal(st) } } };
     try { Object.assign(window.__visidocsverse, { docApaInfo, docApaText, docApaHtml, copyApaCite, apaSentenceCase, apaTitleCaseJournal, apaAuthorText, mediaKind, hydrateMedia, fileTypeKey, notesImageDrop, deleteNoteEntry, setNotes, closeNotesPane, renderNotesPane, openNotePop, closeNotePop, openNoteEditor, closeNoteEditor, resolveCiteMeta, origPut, origGet, get notesOpen() { return notesOpen; }, get notesDocId() { return notesDocId; }, get shownId() { return shownId; }, get paneId() { return paneId; } }); } catch {} // notes/APA handles for scripted checks
   try { Object.assign(window.__visidocsverse, { diskUsable, diskVaultDir, diskVaultLabel, diskPut, diskGetBlob, diskListKeys, migrateIdbOriginalsToDisk, origBlob, purgeImages }); } catch {} // disk-vault handles for scripted checks
   window.addEventListener('resize', () => ren.resize());

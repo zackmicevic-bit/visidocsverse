@@ -9,20 +9,36 @@
 // - Any failure (offline, DNS, non-200, bad JSON, timeout) fails SILENTLY:
 //   no toast, no banner, no console error — the app just runs.
 // - A banner appears only when the remote version is strictly newer than
-//   APP_VERSION and this exact version wasn't dismissed before. Dismissal is
+//   the running version (WEB_VERSION for v2 feeds, APP_VERSION for v1) and
+//   this exact version wasn't dismissed before. Dismissal is
 //   per-machine localStorage (never backups/installers).
 //
-// Release checklist (every release):
-//   1. Bump APP_VERSION below.
-//   2. Bump "version" in src/tools/desktop/src-tauri/tauri.conf.json to match.
-//   3. Edit version.json in the SITE repo (src/site/version.json here — it
-//      deploys as https://visidocsverse-site.vercel.app/version.json)
-//      with schema: {"latestVersion":"1.0.1","releaseDate":"2026-10-25",
-//      "releaseNotes":["..."],"downloadUrl":"https://github.com/zackmicevic-bit/visidocsverse/releases/latest"}
-//      (downloadUrl optional — banner shows a Download button when present).
+// Release checklist (OTA web release — no installer rebuild):
+//   1. Bump WEB_VERSION + BUNDLED_WEB_VERSION in src/web-loader.js, APP_VERSION
+//      below, and "version" in src/tools/desktop/src-tauri/tauri.conf.json to
+//      the SAME number (single lock while the shell still ships from source;
+//      installed 1.0.22+ shells OTA everything else).
+//   2. Build the bundle: run src/tools/pack-web-assets.mjs (execute_js) — it
+//      bundles src/app.js with esbuild-wasm, inlines DOM+CSS, writes
+//      scratch/bundle-<VER>.html and prints bundleSha256.
+//   3. Upload bundle-<VER>.html to the GitHub release, then deploy version.json
+//      (src/site/version.json) with the v2 OTA schema:
+//      {"latestWebVersion":"1.0.23","minShellVersion":"1.0.22",
+//      "bundleUrl":"https://github.com/.../releases/download/1.0.23/bundle-1.0.23.html",
+//      "bundleSha256":"<64 hex>","releaseDate":"...","releaseNotes":["..."],
+//      "downloadUrl":"https://github.com/.../releases/latest"}
+//      v1 readers (pre-OTA shells) ignore v2 keys and use latestVersion +
+//      downloadUrl; v2 readers prefer latestWebVersion and stage the bundle.
+//      Licensing/trial impact: none — staging touches only visidocsverse.web.*
+//      + the bundle store; trial (visidocsverse.trial.v1), license cache and
+//      EULA acceptance persist untouched (same origin, same keys).
+import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, stagedBootAllowed, stageBundle, requestStagedRestart, runningWebVersion } from './web-loader.js';
 
-// Current installed version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.21';
+// Current installed shell version. Keep in sync with tauri.conf.json on release.
+export const APP_VERSION = '1.0.22';
+// Web UI version (single source: web-loader.js) — re-exported so the app
+// keeps one import path via update-check.js.
+export { WEB_VERSION };
 
 // Static file on Vercel (the update feed — merged into the main site repo,
 // so one deployment serves both the website and the updater endpoint).
@@ -76,24 +92,31 @@ export function isNewerVersion(current, latest) {
 }
 
 function validInfo(o) {
-  if (!o || typeof o !== 'object') return null;
-  if (typeof o.latestVersion !== 'string' || !/^\d+(\.\d+){0,3}/.test(o.latestVersion.trim())) return null;
-  let notes = [];
-  if (Array.isArray(o.releaseNotes)) {
-    notes = o.releaseNotes.filter((n) => typeof n === 'string' && n.trim())
-      .slice(0, MAX_NOTES).map((n) => n.trim().slice(0, MAX_NOTE_LEN));
-  }
-  let downloadUrl = '';
-  if (typeof o.downloadUrl === 'string') {
-    const u = o.downloadUrl.trim().slice(0, 500);
-    if (/^https:\/\/[^\s"'<>]+$/.test(u)) downloadUrl = u;
-  }
-  return {
-    latestVersion: o.latestVersion.trim(),
-    releaseDate: typeof o.releaseDate === 'string' ? o.releaseDate.trim().slice(0, 32) : '',
-    releaseNotes: notes,
-    downloadUrl,
-  };
+  // v2 OTA first (web-loader.js), v1 installer fallback. Caps applied here
+  // so over-long feeds can't bloat the banner.
+  try {
+    const parsed = parseWebRelease(o);
+    if (!parsed) return null;
+    const notes = Array.isArray(parsed.releaseNotes) ? parsed.releaseNotes.slice(0, MAX_NOTES)
+      .map((n) => String(n).slice(0, MAX_NOTE_LEN)) : [];
+    // Phase-1: the Download button points at the OTA zip when present
+    // (direct user download), else the installer page. Auto-stage+restart
+    // lands with the shell file-serving change; until then the banner never
+    // dead-ends: there is always a URL when the feed provides one.
+    const dl = parsed.assetsUrl || parsed.downloadUrl || '';
+    return {
+      latestVersion: parsed.latestVersion,
+      webVersion: parsed.webVersion,
+      isWebUpdate: !!parsed.isWebUpdate,
+      assetsUrl: parsed.assetsUrl || '',
+      sha256: parsed.sha256 || '',
+      signature: parsed.signature || '',
+      minShellVersion: parsed.minShellVersion || '',
+      releaseDate: parsed.releaseDate || '',
+      releaseNotes: notes,
+      downloadUrl: dl,
+    };
+  } catch { return null; }
 }
 
 // Plain fetch first (works in the shell; needs the host to serve ACAO).
@@ -161,11 +184,15 @@ function placeUpdateBanner() {
   } catch {}
 }
 
-export function showUpdateBanner(info, notify) {
+export function showUpdateBanner(info, notify, opts) {
   const b = document.getElementById('updateBanner');
   if (!b || !info) return;
+  const staged = !!(opts && opts.staged);
+  const running = (info.isWebUpdate && WEB_LOADER_ENABLED) ? runningWebVersion() : APP_VERSION;
   const t = document.getElementById('updateTitle');
-  if (t) t.textContent = `Visi|Docsverse ${info.latestVersion} is available (you have ${APP_VERSION})`;
+  if (t) t.textContent = staged
+    ? `Visi|Docsverse ${info.latestVersion} is staged — restart to apply (you have ${running})`
+    : `Visi|Docsverse ${info.latestVersion} is available (you have ${running})`;
   const n = document.getElementById('updateNotes');
   if (n) {
     const bits = [];
@@ -180,16 +207,18 @@ export function showUpdateBanner(info, notify) {
     if (info.downloadUrl) { dl.hidden = false; dl.dataset.url = info.downloadUrl; }
     else { dl.hidden = true; delete dl.dataset.url; }
   }
+  const rs = document.getElementById('updateRestartBtn');
+  if (rs) rs.hidden = !staged; // Restart only when a bundle is actually staged
   b.hidden = false;
   placeUpdateBanner();
-  if (typeof notify === 'function') { try { notify(`Visi|Docsverse ${info.latestVersion} is available`); } catch {} }
+  if (typeof notify === 'function') { try { notify(staged ? `Visi|Docsverse ${info.latestVersion} staged — restart to apply` : `Visi|Docsverse ${info.latestVersion} is available`); } catch {} }
 }
 
 export function hideUpdateBanner(record) {
   const b = document.getElementById('updateBanner');
   const t = document.getElementById('updateTitle');
   if (record && t) {
-    const m = /Visi\|Docsverse (\S+) is available/.exec(t.textContent || '');
+    const m = /Visi\|Docsverse (\S+) is (?:available|staged)/.exec(t.textContent || '');
     if (m) recordDismissed(m[1]);
   }
   if (b) b.hidden = true;
@@ -221,19 +250,43 @@ export async function copyReceiptSearch(notify) {
 }
 
 // One check pass. Returns 'skipped' | 'current' | 'invalid' | 'dismissed' | 'shown'.
+// v2 feeds compare the RUNNING web version (OTA, staged or live); v1 feeds
+// compare APP_VERSION (installer). Licensing/trial are untouched: staging
+// writes only visidocsverse.web.* + the bundle IDB store, never trial,
+// license-cache or EULA keys, and the swap keeps the origin (so their storage
+// survives byte-for-byte).
 export async function checkForUpdates(notify) {
   if (!needsUpdateCheck()) return 'skipped';
   const info = await fetchLatest();
   if (!info) return 'current'; // silent offline path lands here too
-  if (!isNewerVersion(APP_VERSION, info.latestVersion)) return 'current';
+  const running = (info.isWebUpdate && WEB_LOADER_ENABLED) ? runningWebVersion() : APP_VERSION;
+  const newer = (info.isWebUpdate && WEB_LOADER_ENABLED)
+    ? isNewerWebVersion(running, info.webVersion || info.latestVersion)
+    : isNewerVersion(running, info.latestVersion);
+  if (!newer) return 'current';
   if (dismissedVersion() === info.latestVersion) return 'dismissed';
-  showUpdateBanner(info, notify);
+  // Stage the bundle in the background (best-effort, silent). Any failure —
+  // offline, quota, bad hash — falls back to the installer Download link,
+  // never a dead Restart button.
+  let staged = false;
+  try {
+    if (info.isWebUpdate && WEB_LOADER_ENABLED && stagedBootAllowed() && info.bundleUrl && info.bundleSha256) {
+      const r = await stageBundle(info);
+      staged = !!(r && r.ok);
+    } else if (info.isWebUpdate && WEB_LOADER_ENABLED && info.bundleUrl && loaderBackend() === 'browser') {
+      info.downloadUrl = info.downloadUrl || info.bundleUrl;
+    }
+  } catch {}
+  showUpdateBanner(info, notify, { staged });
   return 'shown';
 }
 
 let wired = false;
 let lastNotify = null;
-export function initUpdateChecker(notify) {
+let lastHooks = null;
+export function initUpdateChecker(notify, hooks) {
+  if (typeof notify === 'function') lastNotify = notify;
+  if (hooks && typeof hooks === 'object') lastHooks = hooks;
   if (typeof notify === 'function') lastNotify = notify;
   // Step 3 bridge (Electron-spec compatible, Tauri-backed): renderer code
   // written against the Electron preload (`window.electronAPI.checkForUpdates()`)
@@ -261,6 +314,25 @@ export function initUpdateChecker(notify) {
     if (l) l.onclick = () => hideUpdateBanner(true);
     const cp = document.getElementById('updateCopyBtn');
     if (cp) cp.onclick = () => copyReceiptSearch(notify);
+    const rsb = document.getElementById('updateRestartBtn');
+    if (rsb && !rsb.dataset.wired) {
+      rsb.dataset.wired = '1';
+      rsb.onclick = () => {
+        // Guarded restart: never strand unsaved work. The app passes isClean
+        // (backed by needsBackupGuard); dirty workspaces get a toast and keep
+        // running — save the project first, then Restart again.
+        let clean = true;
+        try { clean = !lastHooks || !lastHooks.isClean || !!lastHooks.isClean(); }
+        catch { clean = false; }
+        if (!clean) {
+          if (typeof lastNotify === 'function') {
+            try { lastNotify('Save your project first — then press Restart to apply the update.'); } catch {}
+          }
+          return;
+        }
+        try { requestStagedRestart(() => true); } catch {}
+      };
+    }
     const dlb = document.getElementById('updateDownloadBtn');
     if (dlb && !dlb.dataset.wired) {
       dlb.dataset.wired = '1';

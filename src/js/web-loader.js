@@ -1,0 +1,435 @@
+// Web OTA loader — PWA-style self-update for desktop shells (phase-2).
+//
+// Model: the SHIPPED index.html is an immutable boot shell — it never changes
+// between web releases. A web release is ONE self-contained bundle.html file
+// (app code + DOM + CSS inlined at pack time by src/tools/pack-web-assets.mjs).
+// Vendored engines (pdf/tesseract/xlsx/...) and built-in media (backdrops,
+// overlays.json, manual PDF, brand images) stay SHELL-PINNED: the bundle keeps
+// resolving them page-relative from the install, same-origin, exactly like
+// today. Only code + UI ride OTA.
+//
+// The loader stages bundles in IndexedDB (same tech as the image sidecar —
+// works in Tauri, Neutralino and plain browsers; no native code, no new
+// permissions, no admin prompts). On the next launch the boot shell
+// document.writes the staged bundle into the SAME document/origin, so
+// localStorage, IndexedDB vaults, and the native bridges (Neutralino,
+// __TAURI_INTERNALS__) all survive untouched. The origin never changes —
+// that is the whole trick, and why no Rust/config change was needed.
+//
+// Crash safety: before swapping, the loader records a boot marker; the staged
+// app clears it via markBootOk() once booted. A stale marker — or 3 straight
+// attempts with no last-good — reverts the pointer to the backup version and
+// dismisses the crashed version so it never nags or loops again. Rollback is
+// a pointer flip — no re-download.
+//
+// Preview guard: background staging and boot-swapping run in desktop shells.
+// In a plain browser they stay off unless the preview opt-in flag
+// (localStorage visidocsverse.web.allowPreviewBoot === '1') is set — that is
+// the scripted-test path, cleared after tests so visitors can never OTA the
+// listing-page preview.
+
+export const WEB_LOADER_ENABLED = true;
+
+// Code version of THIS module copy. The version actually booted is
+// window.__runningWebVersion (set by the swap, else falls back to this).
+export const WEB_VERSION = '1.0.22';
+// Baked boot-shell version. ALSO baked into index.html's inline boot script —
+// src/tools/pack-web-assets.mjs fails loud if the two drift apart.
+export const BUNDLED_WEB_VERSION = '1.0.22';
+
+const CUR = 'visidocsverse.web.current.v1';   // {version, sha256} staged-ready pointer
+const BAK = 'visidocsverse.web.backup.v1';    // previous pointer (rollback target)
+const BOOT = 'visidocsverse.web.booting.v1';  // {version, token, at} set pre-swap
+const GOOD = 'visidocsverse.web.lastGood.v1'; // {version, at} set by markBootOk
+const ALLOW_PREVIEW = 'visidocsverse.web.allowPreviewBoot';
+const UPDATE_DISMISS_KEY = 'visidocsverse.update.v1'; // owned by update-check.js ({dismissed})
+const STALE_BOOT_MS = 90000; // a staged boot that never reports back in 90s crashed
+const MAX_BUNDLE_BYTES = 25 * 1024 * 1024;
+const IDB_NAME = 'visidocsverse-web-v1', IDB_STORE = 'bundles';
+
+// ---- version compare (same semantics as update-check.js) ----
+function cmpVer(a, b) {
+  const core = (v) => String(v || '').replace(/^[vV]/, '').split(/[+-]/)[0].split('.')
+    .map((p) => { const n = parseInt(String(p).replace(/[^0-9]/g, ''), 10); return Number.isFinite(n) ? n : 0; });
+  const A = core(a), B = core(b);
+  const n = Math.max(A.length, B.length);
+  for (let i = 0; i < n; i++) {
+    const x = A[i] || 0, y = B[i] || 0;
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+export function isNewerWebVersion(current, latest) {
+  return cmpVer(current, latest) < 0;
+}
+
+// ---- v2 feed parsing (bundle keys; v1 fallback; phase-1 compat) ----
+export function parseWebRelease(o) {
+  if (!o || typeof o !== 'object') return null;
+  const notes = Array.isArray(o.releaseNotes)
+    ? o.releaseNotes.filter((n) => typeof n === 'string' && n.trim()).slice(0, 6)
+      .map((n) => n.trim().slice(0, 280))
+    : [];
+  const date = typeof o.releaseDate === 'string' ? o.releaseDate.trim().slice(0, 32) : '';
+  const dl = (v) => (typeof v === 'string' && /^https:\/\/[^\s"'<>]+$/.test(v.trim()) ? v.trim().slice(0, 500) : '');
+  if (typeof o.latestWebVersion === 'string' && /^\d+(\.\d+){0,3}/.test(o.latestWebVersion.trim())) {
+    const webVersion = o.latestWebVersion.trim();
+    // Phase-2 canonical keys (bundleUrl/bundleSha256); phase-1 keys accepted.
+    const bundleUrl = dl(o.bundleUrl) || dl(o.webAssetsUrl);
+    const rawSha = typeof o.bundleSha256 === 'string' ? o.bundleSha256 : o.webSha256;
+    const sha = (typeof rawSha === 'string' ? rawSha.trim().toLowerCase().slice(0, 128) : '');
+    return {
+      isWebUpdate: true,
+      webVersion, latestVersion: webVersion, // banner-compat alias
+      bundleUrl, assetsUrl: bundleUrl, // phase-1 alias
+      bundleSha256: /^[0-9a-f]{64}$/.test(sha) ? sha : '',
+      sha256: /^[0-9a-f]{64}$/.test(sha) ? sha : '', // phase-1 alias
+      signature: typeof o.webSignature === 'string' ? o.webSignature.trim().slice(0, 1024) : '',
+      minShellVersion: typeof o.minShellVersion === 'string' ? o.minShellVersion.trim().slice(0, 32) : '',
+      releaseDate: date, releaseNotes: notes,
+      downloadUrl: dl(o.downloadUrl),
+    };
+  }
+  if (typeof o.latestVersion === 'string' && /^\d+(\.\d+){0,3}/.test(o.latestVersion.trim())) {
+    return {
+      isWebUpdate: false,
+      webVersion: o.latestVersion.trim(), latestVersion: o.latestVersion.trim(),
+      bundleUrl: '', assetsUrl: '', bundleSha256: '', sha256: '',
+      signature: '', minShellVersion: '',
+      releaseDate: date, releaseNotes: notes,
+      downloadUrl: dl(o.downloadUrl),
+    };
+  }
+  return null;
+}
+
+// ---- hashing ----
+export async function sha256Hex(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const d = await crypto.subtle.digest('SHA-256', u8);
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function verifySha256(bytes, expectedHex) {
+  try {
+    if (!/^[0-9a-f]{64}$/i.test(String(expectedHex || ''))) return false;
+    const got = await sha256Hex(bytes);
+    return got.toLowerCase() === String(expectedHex).toLowerCase();
+  } catch { return false; }
+}
+
+// ---- shell detection ----
+export function tauriIpcPresent() {
+  try { return !!(window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function'); }
+  catch { return false; }
+}
+
+export function neutralinoPresent() {
+  try { return typeof Neutralino !== 'undefined' && !!(Neutralino.filesystem && Neutralino.os); }
+  catch { return false; }
+}
+
+export function loaderBackend() {
+  if (tauriIpcPresent()) return 'tauri';
+  if (neutralinoPresent()) return 'neutralino';
+  return 'browser';
+}
+
+// Staging + boot-swap run in desktop shells; in plain browsers only with the
+// explicit preview opt-in (scripted tests). Real visitors never OTA.
+export function stagedBootAllowed() {
+  const b = loaderBackend();
+  if (b === 'tauri' || b === 'neutralino') return true;
+  try { return localStorage.getItem(ALLOW_PREVIEW) === '1'; } catch { return false; }
+}
+
+// Vendor-dir override for staged boots: an inlined bundle module has the page
+// URL as its import.meta.url, so vendorBase() would resolve './vendor/' to
+// the wrong directory. The loader sets this global pre-swap; vendorBase()
+// checks it first (3-line change, no behavior change otherwise).
+// Vendor-dir for staged bundles, as a RELATIVE specifier prefix (dynamic import()
+// requires ./ ../ or / — a bare 'src/...' fails). Resolved against the page URL,
+// which in every shell is the install root, so this stays same-origin.
+export function vendorBaseOverrideFor(shell) {
+  return shell === 'neutralino' ? './src/js/vendor/' : './src/vendor/';
+}
+
+// ---- localStorage pointers (sync — the boot decision runs pre-parse) ----
+function lsGet(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+
+function lsSet(key, val) {
+  try {
+    if (val == null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(val));
+  } catch {}
+}
+
+// ---- IndexedDB bundle store (mirrors imgstore.js conventions) ----
+let dbp = null;
+function openWebDb() {
+  if (dbp) return dbp;
+  dbp = new Promise((res, rej) => {
+    let q;
+    try { q = indexedDB.open(IDB_NAME, 1); }
+    catch (e) { rej(e); return; }
+    q.onupgradeneeded = () => { q.result.createObjectStore(IDB_STORE, { keyPath: 'version' }); };
+    q.onsuccess = () => res(q.result);
+    q.onerror = () => rej(q.error || new Error('webdb open failed'));
+  });
+  return dbp;
+}
+
+function idbDo(mode, fn) {
+  return openWebDb().then((db) => new Promise((res, rej) => {
+    let tx;
+    try { tx = db.transaction(IDB_STORE, mode); }
+    catch (e) { rej(e); return; }
+    const out = fn(tx.objectStore(IDB_STORE));
+    tx.oncomplete = () => res(out && out.result !== undefined ? out.result : undefined);
+    tx.onerror = () => rej(tx.error || new Error('webdb tx failed'));
+  }));
+}
+
+export async function bundlePut(rec) {
+  await idbDo('readwrite', (st) => st.put(rec));
+}
+
+export async function bundleGet(version) {
+  return (await idbDo('readonly', (st) => st.get(String(version)))) || null;
+}
+
+export async function bundleDelete(version) {
+  await idbDo('readwrite', (st) => st.delete(String(version)));
+}
+
+export async function bundleVersions() {
+  try { return (await idbDo('readonly', (st) => st.getAllKeys())) || []; }
+  catch { return []; }
+}
+
+// ---- boot decision (pure + sync-safe; mirrored by the inline boot script) ----
+export function decideBoot(bundled, seen) {
+  const s = seen || { cur: lsGet(CUR), bak: lsGet(BAK), boot: lsGet(BOOT), good: lsGet(GOOD), now: Date.now() };
+  let cur = s.cur;
+  // Crash detection: a staged boot that never reported back crashed. A stale
+  // marker (older than STALE_BOOT_MS) reverts unconditionally; a fresh marker
+  // reverts after 3 consecutive attempts with no last-good (each reload swaps
+  // again and bumps attempts, so a crash-looping bundle escapes on the 4th
+  // load instead of looping forever). Revert = back to backup + dismiss the
+  // crashed version (no nag loop). markBootOk clears the marker.
+  if (s.boot && s.boot.version && (!s.good || s.good.version !== s.boot.version)) {
+    const attempts = s.boot.attempts || 1;
+    const stale = (s.now - (s.boot.at || 0)) > STALE_BOOT_MS;
+    if (stale || attempts >= 3) {
+      cur = (s.bak && s.bak.version) ? s.bak : null;
+      try {
+        lsSet(CUR, cur);
+        lsSet(BOOT, null);
+        try { localStorage.setItem(UPDATE_DISMISS_KEY, JSON.stringify({ dismissed: s.boot.version })); } catch {}
+      } catch {}
+    }
+  }
+  if (cur && typeof cur.version === 'string' && isNewerWebVersion(bundled, cur.version)) {
+    return { version: cur.version, sha256: cur.sha256 || '' };
+  }
+  return null;
+}
+
+export function readCurrentPointer() {
+  return lsGet(CUR);
+}
+
+// The version actually running: the swap sets the override, else this copy.
+export function runningWebVersion() {
+  try { if (window.__runningWebVersion) return String(window.__runningWebVersion); } catch {}
+  return WEB_VERSION;
+}
+
+// Called by staged app code once boot succeeds (wired in app.js near the
+// update checker). Clears a matching boot marker, records last-good.
+export function markBootOk() {
+  try {
+    const v = runningWebVersion();
+    lsSet(GOOD, { version: v, at: Date.now() });
+    const b = lsGet(BOOT);
+    if (b && b.version === v) lsSet(BOOT, null);
+  } catch {}
+}
+
+// Neutralino repo layout serves web assets from src/assets + src/js (see the
+// §10 canonical layout in README-DESKTOP): prefix workspace asset paths at
+// swap time. Tauri dist layout == workspace layout: no rewrite needed.
+export function neutralinoize(html) {
+  return String(html)
+    .replaceAll('src/logo.png', 'src/assets/logo.png')
+    .replaceAll('src/icon-512.png', 'src/assets/icon-512.png')
+    .replaceAll('src/icon.png', 'src/assets/icon.png')
+    .replaceAll('src/addtag-pill.png', 'src/assets/addtag-pill.png')
+    .replaceAll('src/backdrops/', 'src/assets/backdrops/')
+    .replaceAll('src/overlays/', 'src/assets/overlays/');
+}
+
+// Async half of the swap (the sync half lives inline in index.html so the
+// bundled app module can abort before registering anything). Imported
+// dynamically by the inline script only when decideBoot() pointed at staged.
+export async function bootStaged(decision) {
+  const fail = (msg, detail) => {
+    try {
+      let d = document.getElementById('stagedBootErr');
+      if (!d) {
+        d = document.createElement('div');
+        d.id = 'stagedBootErr';
+        d.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0d1117;color:#dbe4f5;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;font:13px/1.6 system-ui,sans-serif;padding:24px;text-align:center;white-space:pre-wrap;';
+        document.body.appendChild(d);
+      }
+      d.textContent = 'Staged update could not start (' + msg + '). Your documents are safe.\n';
+      const btn = document.createElement('button');
+      btn.textContent = 'Boot bundled version instead';
+      btn.style.cssText = 'background:rgba(95,157,255,.2);color:#dbe4f5;border:1px solid rgba(120,150,200,.4);border-radius:8px;padding:8px 16px;font-size:13px;cursor:pointer;';
+      btn.onclick = () => { try { lsSet(CUR, lsGet(BAK)); lsSet(BOOT, null); } catch {} location.reload(); };
+      d.appendChild(btn);
+      if (detail) { const p = document.createElement('div'); p.style.opacity = '.6'; p.textContent = String(detail).slice(0, 200); d.appendChild(p); }
+    } catch {}
+    return { ok: false, reason: msg };
+  };
+  try {
+    if (!decision || !decision.version) return fail('no-decision');
+    if (!stagedBootAllowed()) return fail('not-allowed-here');
+    const rec = await bundleGet(decision.version).catch(() => null);
+    if (!rec || typeof rec.html !== 'string' || !rec.html) return fail('staged-missing');
+    if (decision.sha256) {
+      const bytes = new TextEncoder().encode(rec.html);
+      if (!(await verifySha256(bytes, decision.sha256))) return fail('hash-mismatch');
+    }
+    if (!rec.html.includes('__VDL_BUNDLE__')) return fail('not-a-bundle');
+    const shell = loaderBackend();
+    let html = rec.html;
+    if (shell === 'neutralino') html = neutralinoize(html);
+    // Staged bundles run inline (page URL is the module base): route engine
+    // loads + worker/data bases at the install, same-origin, per shell.
+    try { window.__vendorBaseOverride = vendorBaseOverrideFor(shell); } catch {}
+    try { window.__VDL_VBASE = vendorBaseOverrideFor(shell); } catch {}
+    try { window.__runningWebVersion = decision.version; } catch {}
+    // Consecutive-attempt counting: a crash-looping bundle swaps again on
+    // each reload and bumps this; decideBoot reverts at 3 with no last-good.
+    let attempts = 1;
+    try {
+      const prev = lsGet(BOOT);
+      if (prev && prev.version === decision.version) attempts = (prev.attempts || 1) + 1;
+    } catch {}
+    try { lsSet(BOOT, { version: decision.version, token: Math.random().toString(36).slice(2), at: Date.now(), attempts }); } catch {}
+    document.open();
+    document.write(html);
+    document.close();
+    return { ok: true, version: decision.version };
+  } catch (e) {
+    return fail('exception', (e && e.message) || e);
+  }
+}
+
+// ---- download pipeline ----
+async function fetchBytes(url, timeoutMs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs || 120000);
+  try {
+    const res = await fetch(url, {
+      method: 'GET', mode: 'cors', credentials: 'omit',
+      cache: 'no-cache', redirect: 'follow', signal: ctrl.signal,
+    });
+    if (!res || !res.ok) throw new Error('http ' + (res && res.status));
+    const buf = await res.arrayBuffer();
+    if (!buf || !buf.byteLength) throw new Error('empty');
+    if (buf.byteLength > MAX_BUNDLE_BYTES) throw new Error('too-large');
+    return new Uint8Array(buf);
+  } catch (firstErr) {
+    // Tauri http-plugin fallback (same as update-check.js): works even if the
+    // feed host ever stops sending CORS headers. Needs network, like the
+    // primary path — offline failures stay silent to the caller.
+    try {
+      if (typeof window !== 'undefined' && window.__TAURI__) {
+        const mod = await import('https://esm.sh/@tauri-apps/plugin-http@2');
+        const res = await mod.fetch(url, { method: 'GET', connectTimeout: 20000 });
+        if (!res || !res.ok) throw firstErr;
+        const buf = await res.arrayBuffer();
+        if (!buf || !buf.byteLength || buf.byteLength > MAX_BUNDLE_BYTES) throw firstErr;
+        return new Uint8Array(buf);
+      }
+    } catch {}
+    throw firstErr;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Download + verify + stage a bundle release. Never throws; always returns a
+// status object. The caller (update-check banner) falls back to the installer
+// download link on any failure — staging is best-effort, never a dead end.
+export async function stageBundle(info) {
+  if (!WEB_LOADER_ENABLED) return { ok: false, reason: 'disabled' };
+  const v = info && info.webVersion;
+  const url = info && (info.bundleUrl || info.assetsUrl);
+  const sha = info && (info.bundleSha256 || info.sha256);
+  if (!v || !isNewerWebVersion(runningWebVersion(), v)) return { ok: false, reason: 'not-newer' };
+  if (typeof url !== 'string' || !/^https:\/\//.test(url)) return { ok: false, reason: 'bad-url' };
+  if (!/^[0-9a-f]{64}$/i.test(String(sha || ''))) return { ok: false, reason: 'bad-sha' };
+  let bytes;
+  try { bytes = await fetchBytes(url, 120000); }
+  catch (e) { return { ok: false, reason: 'download-failed' }; }
+  if (!(await verifySha256(bytes, sha))) return { ok: false, reason: 'hash-mismatch' };
+  let html;
+  try { html = new TextDecoder().decode(bytes); }
+  catch { return { ok: false, reason: 'decode-failed' }; }
+  if (!html.includes('__VDL_BUNDLE__') || !html.includes('VDLBUNDLE ' + v)) {
+    return { ok: false, reason: 'not-a-bundle' };
+  }
+  try {
+    await bundlePut({ version: v, html, sha256: String(sha).toLowerCase(), at: Date.now() });
+  } catch { return { ok: false, reason: 'quota' }; }
+  // Prune: keep this version + the previously-current one, drop everything else.
+  try {
+    const cur = lsGet(CUR);
+    const keep = new Set([v, cur && cur.version]);
+    const all = await bundleVersions();
+    for (const name of all) {
+      if (name != null && !keep.has(String(name))) { try { await bundleDelete(name); } catch {} }
+    }
+  } catch {}
+  try {
+    const prev = lsGet(CUR);
+    if (!prev || prev.version !== v) lsSet(BAK, prev && prev.version ? prev : null);
+    lsSet(CUR, { version: v, sha256: String(sha).toLowerCase() });
+  } catch { return { ok: false, reason: 'pointer-failed' }; }
+  return { ok: true, version: v };
+}
+
+// Restart into the staged version. Refuses when the workspace is dirty — the
+// caller passes its guard; the user saves first, then restarts.
+export function requestStagedRestart(isCleanFn) {
+  try {
+    if (typeof isCleanFn === 'function' && !isCleanFn()) return { ok: false, reason: 'dirty' };
+  } catch { return { ok: false, reason: 'dirty' }; }
+  try { location.reload(); } catch {}
+  return { ok: true };
+}
+
+// Debug/test handle (preview-safe).
+try {
+  window.__webLoader = {
+    version: WEB_VERSION, bundled: BUNDLED_WEB_VERSION, enabled: WEB_LOADER_ENABLED,
+    backend: () => loaderBackend(),
+    parse: (o) => parseWebRelease(o),
+    cmp: (a, b) => cmpVer(a, b),
+    current: () => lsGet(CUR),
+    running: () => runningWebVersion(),
+    verify: (bytes, hex) => verifySha256(bytes, hex),
+    stage: (info) => stageBundle(info),
+    decide: (b) => decideBoot(b || BUNDLED_WEB_VERSION),
+    ok: () => markBootOk(),
+  };
+} catch {}

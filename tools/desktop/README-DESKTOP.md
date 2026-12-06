@@ -231,11 +231,24 @@ Artifacts land in `src-tauri/target/<triple>/release/bundle/{dmg,nsis,msi}/`.
   nags again.
 - Like the EULA modal, the banner sits outside every `DEV-ONLY` range and
   uses no stripped identifiers, so installers keep it.
-- Release checklist (all three, every release): bump `APP_VERSION` in
-  `src/update-check.js`, bump `"version"` in
-  `src-tauri/tauri.conf.json` to match, and deploy the new `version.json`
-  to the Vercel feed with schema
-  `{"latestVersion":"1.0.1","releaseDate":"2026-10-25","releaseNotes":["..."],"downloadUrl":"https://github.com/zackmicevic-bit/visidocsverse/releases/latest"}`.
+- Release checklist (OTA web release — no installer rebuild): bump
+  `WEB_VERSION` + `BUNDLED_WEB_VERSION` in `src/web-loader.js`, `APP_VERSION`
+  in `src/update-check.js`, and `"version"` in `src-tauri/tauri.conf.json` to
+  the SAME number (single lock; installed 1.0.22+ shells OTA everything else).
+  Build the bundle with `src/tools/pack-web-assets.mjs` (execute_js,
+  esbuild-wasm, DEV-strips `src/app.js` with the strip-dev recipe, writes
+  `scratch/bundle-<VER>.html` + prints `bundleSha256`; fails loud on drift,
+  missing Restart button / glossary entry, repo-shell drift, leftover dev
+  refs, or missing user symbols). Note: esbuild folds
+  `'visidocsverse.dev' + 'Builds.v1'` back to the bare key — the packer
+  exempts `*.devBuilds.v1` key strings (user-data migration, not dev code).
+  Upload the bundle to the GitHub release, then deploy `version.json`
+  (`src/site/version.json`) with the v2 OTA schema
+  `{"latestWebVersion":"1.0.23","bundleUrl":"https://github.com/.../releases/download/1.0.23/bundle-1.0.23.html","bundleSha256":"<64 hex>","releaseDate":"...","releaseNotes":["..."],"downloadUrl":"https://github.com/.../releases/latest"}`.
+  v1 shells ignore v2 keys (`latestVersion` + `downloadUrl`); v2 shells stage
+  the bundle. Trial/license impact: none (staging touches only
+  `visidocsverse.web.*` + IDB `visidocsverse-web-v1`; trial, license cache,
+  EULA persist same-origin).
 - Smoke test on the built installer: with no network (or with
   `version.json` unreachable), launch is clean and silent; with a stubbed
   newer version the banner shows notes + copy works (in dev, drive it via
@@ -291,35 +304,29 @@ Artifacts land in `src-tauri/target/<triple>/release/bundle/{dmg,nsis,msi}/`.
   itself is excluded from the repo zip (installer sources ship in the generator,
   not in app resources — see the NOTE in `pack-repo-zip.mjs`).
 
-## 12. Release day checklist (every app update)
+## 12. Release day checklist (OTA web release — installers are rare)
 
-  Phase A — build the new installer:
+  Web releases ship as one self-contained `bundle-<VER>.html` (app code + DOM
+  + CSS; engines/media stay shell-pinned). Shells (Tauri/Neutralino/Inno)
+  rebuild only for native/vendor changes.
   1. Make the code changes in the Perchance workspace; test in preview.
-  2. Bump `APP_VERSION` in `src/update-check.js` AND `version` in
-     `src/tools/desktop/src-tauri/tauri.conf.json` to the SAME new number.
-  3. Pack the GitHub repo zip in the §10 layout; upload/merge it to the
-     app repo on GitHub.
-  4. On Windows: extract the repo (or the Inno project), run
-     `build-inno.bat`, install the produced `VisiDocsVerse-Setup.exe`
-     and smoke-test it (launch, license gate, one document).
-
-  Phase B — publish the installer download (GitHub release):
-  5. GitHub app repo → release → upload the new
-     `VisiDocsVerse-Setup.exe`. The update feed's `downloadUrl` points at
-     the stable latest-release page, so no URL changes are needed anywhere.
-     (Dodo Payments can also host the file as a Digital Files entitlement,
-     but GitHub is the single download source — keep it that way.)
-
-  Phase C — announce it on the Vercel feed:
-  6. In the SITE repo (`src/site/version.json`, deployed as
-     `https://visidocsverse-site.vercel.app/version.json`), edit
-     `version.json`: set `latestVersion` (same number as step 2),
-     `releaseDate`, and `releaseNotes` (one string per bullet). Leave
-     `downloadUrl` alone.
-  7. Commit to `main` — Vercel auto-deploys. Open the live
-     `/version.json` URL and confirm the new number parses as JSON.
-  8. Installed apps older than the new version show the banner on next
-     launch (Download → checkout page, copy-receipt, Later/✕).
+  2. Bump `WEB_VERSION` + `BUNDLED_WEB_VERSION` (`src/web-loader.js`),
+     `APP_VERSION` (`src/update-check.js`), and `"version"`
+     (`src/tools/desktop/src-tauri/tauri.conf.json`) to the SAME new number.
+  3. Build the bundle (`src/tools/pack-web-assets.mjs` via execute_js);
+     keep the printed `bundleSha256`.
+  4. GitHub app repo → release → upload `bundle-<VER>.html`.
+  5. In the SITE repo (`src/site/version.json`, deployed as
+     `https://visidocsverse-site.vercel.app/version.json`), set
+     `latestWebVersion` (same number), `bundleUrl` (release download URL),
+     `bundleSha256` (64 hex), `releaseDate`, `releaseNotes` (≤6 strings).
+     Leave `downloadUrl` alone (v1 fallback). Commit to `main`, open the
+     live `/version.json` and confirm it parses.
+  6. Smoke test on an installed 1.0.22+ shell: staged banner → Restart swaps
+     same-origin (vault/trial/license/EULA intact) → `markBootOk` sets
+     last-good; dirty workspace refuses Restart until saved; corrupt bundle
+     shows the fail box with bundled-version fallback; crash-looping bundle
+     reverts to backup + dismisses (no nag loop); offline launch is silent.
 
 ## 13. Website zip for the Vercel site repo (generated — do not hand-assemble)
 
