@@ -41,7 +41,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, stagedBootAllowed, stageBundle, requestStagedRestart, runningWebVersion } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.28';
+export const APP_VERSION = '1.0.29';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -339,9 +339,14 @@ export function showUpdateCheckModal(kind, info, detail) {
     if (b) {
       const bits = [];
       bits.push(`<div>You have ${esc(running)}.</div>`);
-      bits.push(`<div class="ucm-ver">${staged
-        ? 'Press Restart to apply it — no reinstall.'
-        : 'The quick update did not work — press Download instead.'}</div>`);
+      const sreason = (info && info._stageReason) || '';
+      if (staged) {
+        bits.push('<div class="ucm-ver">Press Restart to apply it — no reinstall.</div>');
+      } else {
+        bits.push('<div class="ucm-ver">The quick update didn\'t work'
+          + (sreason ? ' (staging: ' + esc(sreason) + ')' : '')
+          + ' — press Download instead.</div>');
+      }
       b.innerHTML = bits.join('');
     }
     // Restart-only by design: Download appears solely as a fallback when
@@ -377,6 +382,10 @@ export async function manualUpdateCheck(notify) {
     showUpdateCheckModal('unavailable');
     return 'skipped';
   }
+  // One popup, not two: the automatic check may already have its banner up —
+  // the manual check replaces it with the modal (no dismissal is recorded,
+  // so the banner can nag again on next launch if the modal is just closed).
+  hideUpdateBanner(false);
   let info = null;
   try { info = await fetchLatest(); } catch (e) { info = null; }
   if (!info) {
@@ -391,16 +400,21 @@ export async function manualUpdateCheck(notify) {
     return 'current';
   }
   let staged = false;
+  let stageReason = '';
   try {
     if (info.isWebUpdate && WEB_LOADER_ENABLED && stagedBootAllowed() && (info.bundleUrl || info.mirrorUrl) && info.bundleSha256) {
       const r = await stageBundle(info);
       staged = !!(r && r.ok);
+      if (!staged) stageReason = (r && r.reason) || 'unknown';
     } else if (info.isWebUpdate && WEB_LOADER_ENABLED && (info.bundleUrl || info.mirrorUrl) && loaderBackend() === 'browser') {
       info.downloadUrl = info.downloadUrl || info.bundleUrl || info.mirrorUrl;
     }
   } catch {}
   try { info._staged = staged; } catch {}
-  showUpdateBanner(info, null, { staged }); // modal carries the message; no toast
+  try { info._stageReason = stageReason; } catch {}
+  // Modal only — no banner here, so manual checks never stack two popups.
+  // (The modal's Restart/Download proxy the banner's buttons, which work
+  // while the banner stays hidden.)
   showUpdateCheckModal('available', info);
   return 'shown';
 }
