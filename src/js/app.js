@@ -430,6 +430,12 @@ const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 // it shares the page origin (desktop export, static servers, file://), else
 // fall back to the preview's page-relative src/vendor/ layout.
 function vendorBase() {
+  // v61: the swapped (OTA) document sets __VDL_VBASE (set by bootStaged
+  // pre-swap, shell-correct) — but this function only ever checked the legacy
+  // __vendorBaseOverride, so every swapped boot probed ./vendor/ and toasted
+  // false 404s for engines that load perfectly well via __VDL_VBASE. Check
+  // the swap-set base FIRST; behavior elsewhere unchanged.
+  try { if (window.__VDL_VBASE) return new URL(String(window.__VDL_VBASE), location.href).href; } catch {}
   try { if (window.__vendorBaseOverride) return new URL(String(window.__vendorBaseOverride), location.href).href; } catch {}
   try {
     const m = new URL('./vendor/', import.meta.url);
