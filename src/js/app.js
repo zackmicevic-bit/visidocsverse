@@ -3926,14 +3926,17 @@ function syncTipsBtn() {
 
 // bottom-pill book tabs: every function tab wears the Tips hanging-tab shape
 // plugged through the pill's top edge. Tips itself keeps its natural width,
-// as does the snug Distribute|Fit split (both partitions hug their text);
-// every other tab shares one equalized width — the widest natural — so they
-// read as a uniform set of folder tabs beside it.
+// as does the snug Distribute|Fit split (both partitions hug their text), and
+// the Hover-peek tab (deliberately narrower than the set — v31 canary); every
+// other tab shares one equalized width — the widest natural — so they read
+// as a uniform set of folder tabs beside it.
 function syncHbTabs() {
   try {
     const tips = document.querySelector('#hintBar #tipsBtn');
     if (tips) tips.style.width = ''; // Tips is always natural width, never equalized
-    const singles = [...document.querySelectorAll('#hintBar .hb-btns > button:not(#tipsBtn):not(.glassDot):not(.luxDot)')];
+    const hv = document.querySelector('#hintBar #hvBtn');
+    if (hv) hv.style.width = ''; // Hover-peek is always natural width, never equalized
+    const singles = [...document.querySelectorAll('#hintBar .hb-btns > button:not(#tipsBtn):not(#hvBtn):not(.glassDot):not(.luxDot)')];
     const splits = [...document.querySelectorAll('#hintBar .hb-btns > .splitab')];
     if (!singles.length && !splits.length) return;
     const ds = document.getElementById('distSplit');

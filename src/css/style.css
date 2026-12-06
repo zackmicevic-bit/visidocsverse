@@ -716,7 +716,7 @@
   body.light-canvas .tt-g { color:#8a6a1f; }
   /* (bottom-pill logo retired — the emblem now sits in the top title) */
   #isoBtn, #autoBtn, #fitBtn, #simpleOrbBtn, #simpleOrb2Btn, #triOrbBtn, #docIconBtn, #vividBtn, #tipsBtn, #hvBtn { background:var(--hbtabbg, rgba(10,15,24,.85)); color:#e6edfa; border:1px solid rgba(140,170,220,.45); border-top:none; border-radius:0 0 9px 9px; padding:7px 12px 4px; font-size:12.1px; cursor:pointer; white-space:nowrap; text-align:center; box-sizing:border-box; }
-  #hvBtn { padding-left:7px; padding-right:7px; } /* v28 canary: narrower Hover-peek tab */
+  #hvBtn { padding-left:4px; padding-right:4px; } /* v31 canary: Hover-peek tab a touch narrower (real OTA test) */
   #isoBtn:hover, #autoBtn:hover, #fitBtn:hover, #simpleOrbBtn:hover, #simpleOrb2Btn:hover, #triOrbBtn:hover, #docIconBtn:hover, #vividBtn:hover, #tipsBtn:hover, #hvBtn:hover { background:rgba(95,157,255,.38); }
   #tipsBtn.open { border-color:#ff5b5b; box-shadow:0 0 8px rgba(255,91,91,.45); } /* tips shown: red border while non-collapsed */
   #isoBtn.on, #autoBtn.on, #fitBtn.on, #simpleOrbBtn.on, #simpleOrb2Btn.on, #triOrbBtn.on, #docIconBtn.on, #hvBtn.on, #vividBtn.on { color:#fff; border-color:#ff5b5b; box-shadow:0 0 8px rgba(255,91,91,.45); }
