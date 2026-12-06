@@ -10324,8 +10324,8 @@ async function boot() {
   } catch {}
   try { markBootOk(); } catch {} // staged OTA boot reporting: clears the boot marker, records last-good
   // OTA boot report (v39): durable, user-screenshottable proof of what the
-  // booted build actually sees — vault tabs/docs + live bodies. Read by the
-  // up-to-date window's diag line below (docs=N) and by Check screenshots.
+  // booted build actually sees — vault tabs/docs + live bodies. Read by Check
+  // screenshots (v64: no longer shown in the up-to-date window).
   try {
     let tabs = 0, docs = 0, bodies = 0;
     try { tabs = (vault && vault.tabs && vault.tabs.length) || 0; } catch {}
