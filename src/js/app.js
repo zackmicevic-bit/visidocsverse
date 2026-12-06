@@ -17,7 +17,7 @@ bootStage('module');
 // Module is running: cancel the inline stall watchdog (index.html) and drop
 // its overlay if it already painted.
 try { clearTimeout(window.__bootTimer); var __bs = document.getElementById('bootStall'); if (__bs) __bs.remove(); } catch (e) {}
-import { initUpdateChecker, checkForUpdates, showUpdateBanner, hideUpdateBanner, APP_VERSION, WEB_VERSION, needsUpdateCheck } from './update-check.js';
+import { initUpdateChecker, checkForUpdates, manualUpdateCheck, showUpdateBanner, hideUpdateBanner, APP_VERSION, WEB_VERSION, needsUpdateCheck } from './update-check.js';
 import { trialStatus, trialEndDate, TRIAL_DAYS } from './trial.js';
 import { origPut, origGet, origKeys, origDelete } from './origstore.js';
 import { diskUsable, diskVaultDir, diskPut, diskGetBlob, diskDelete, diskListKeys, diskVaultLabel } from './diskvault.js';
@@ -10164,6 +10164,13 @@ async function boot() {
   // anonymous GET of version.json a few seconds after startup; a banner shows
   // only when a strictly newer version is published. Never blocks, never nags.
   try { initUpdateChecker(toast, { isClean: () => { try { return !needsBackupGuard(); } catch (e) { return true; } } }); } catch {}
+  try {
+    const ucb = document.getElementById('updateCheckBtn');
+    if (ucb && !ucb.dataset.wired) {
+      ucb.dataset.wired = '1';
+      ucb.onclick = () => { try { manualUpdateCheck(toast); } catch {} };
+    }
+  } catch {}
   try { markBootOk(); } catch {} // staged OTA boot reporting: clears the boot marker, records last-good
   // license status + deactivate (left panel): shows which credential holds
   // this machine (Dodo email / key-file email / none) and offers a clean

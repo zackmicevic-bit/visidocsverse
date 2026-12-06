@@ -35,7 +35,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, stagedBootAllowed, stageBundle, requestStagedRestart, runningWebVersion } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.25';
+export const APP_VERSION = '1.0.26';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -151,9 +151,13 @@ async function fetchLatest() {
       method: 'GET', mode: 'cors', credentials: 'omit',
       cache: 'no-cache', redirect: 'follow', signal: ctrl.signal,
     });
-    if (!res || !res.ok) return null;
-    return validInfo(await res.json());
-  } catch {
+    if (!res) return null;
+    if (!res.ok) { try { lastFetchError = 'HTTP ' + res.status; } catch {} return null; }
+    const parsed = validInfo(await res.json());
+    if (!parsed) { try { lastFetchError = 'bad feed JSON'; } catch {} }
+    return parsed;
+  } catch (e) {
+    try { lastFetchError = String((e && e.message) || e).slice(0, 160); } catch {}
     return null; // offline / DNS / timeout / bad JSON — all silent
   } finally {
     clearTimeout(timer);
@@ -284,9 +288,52 @@ export async function checkForUpdates(notify) {
   return 'shown';
 }
 
+// Manual check (License-section button): the same pipeline as the automatic
+// check, but it always reports the outcome in a toast instead of failing
+// silent — the diagnostic path when the auto banner never shows. An explicit
+// click also overrides a recorded dismissal for that version.
+export async function manualUpdateCheck(notify) {
+  const say = (m) => { try { (notify || (() => {}))(m); } catch {} };
+  try { lastFetchError = ''; } catch {}
+  let running = '';
+  try { running = runningWebVersion(); } catch { running = APP_VERSION; }
+  if (!needsUpdateCheck()) {
+    say(`Update check unavailable here (backend: ${loaderBackend()}, running: ${running})`);
+    return 'skipped';
+  }
+  let info = null;
+  try { info = await fetchLatest(); } catch (e) { info = null; }
+  if (!info) {
+    const why = lastUpdateFetchError();
+    say(`Update check failed${why ? ' (' + why + ')' : ' — are you online?'} (running: ${running})`);
+    return 'invalid';
+  }
+  const newer = (info.isWebUpdate && WEB_LOADER_ENABLED)
+    ? isNewerWebVersion(running, info.webVersion || info.latestVersion)
+    : isNewerVersion(running, info.latestVersion);
+  if (!newer) {
+    say(`You're up to date (running: ${running})`);
+    return 'current';
+  }
+  let staged = false;
+  try {
+    if (info.isWebUpdate && WEB_LOADER_ENABLED && stagedBootAllowed() && info.bundleUrl && info.bundleSha256) {
+      const r = await stageBundle(info);
+      staged = !!(r && r.ok);
+      if (!staged) say(`Update found (${info.latestVersion}) but staging failed (${(r && r.reason) || 'download?'}) — use Download instead`);
+    } else if (info.isWebUpdate && WEB_LOADER_ENABLED && info.bundleUrl && loaderBackend() === 'browser') {
+      info.downloadUrl = info.downloadUrl || info.bundleUrl;
+    }
+  } catch {}
+  showUpdateBanner(info, notify, { staged });
+  return 'shown';
+}
+
 let wired = false;
 let lastNotify = null;
 let lastHooks = null;
+let lastFetchError = '';
+export function lastUpdateFetchError() { return lastFetchError; }
 export function initUpdateChecker(notify, hooks) {
   if (typeof notify === 'function') lastNotify = notify;
   if (hooks && typeof hooks === 'object') lastHooks = hooks;
