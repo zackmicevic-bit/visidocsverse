@@ -41,7 +41,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, stagedBootAllowed, stageBundle, requestStagedRestart, runningWebVersion } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.38';
+export const APP_VERSION = '1.0.40';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -369,6 +369,19 @@ export function showUpdateCheckModal(kind, info, detail) {
     if (t) t.textContent = '✓ You have the latest version';
     let diag = '';
     try { diag = 'Running ' + runningWebVersion() + ' · ' + loaderBackend() + '/' + String(location.hostname || '?') + '.'; } catch {}
+    // v39: vault census — proves at a glance (via screenshot) that the
+    // booted build sees the user's documents (post-restart diagnosis).
+    try {
+      const vv = window.__visidocsverse && window.__visidocsverse.vault;
+      if (vv && Array.isArray(vv.tabs)) {
+        let n = 0;
+        for (const t of vv.tabs) n += ((t && t.docs && t.docs.length) || 0);
+        diag += ' docs=' + n + '/' + vv.tabs.length + 'tabs.';
+      } else {
+        const rep = JSON.parse(localStorage.getItem('visidocsverse.web.lastBootReport.v1') || 'null');
+        if (rep && typeof rep.docs === 'number') diag += ' docs=' + rep.docs + '/' + (rep.tabs || 0) + 'tabs@' + (rep.v || '?') + '.';
+      }
+    } catch {}
     if (b) b.innerHTML = `<div>Visi|Docsverse ${esc(running)} is up to date — no update needed.</div><div class="ucm-ver">Checked just now against the update feed.${diag ? ' ' + esc(diag) : ''}</div>`;
   } else if (kind === 'available' && info) {
     const staged = !!(info && info._staged);

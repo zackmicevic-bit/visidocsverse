@@ -355,8 +355,12 @@ Keep them broad yet specific: Use tags for cross-cutting attributes (e.g., #Stat
 // nothing is staged; never throws outward.
 import('./src/js/web-loader.js').then(function (m) {
   try {
+    // Consume-once (v39 restart-loop fix): window.__stagedBoot survives the
+    // document.write swap on the same Window, so a stale value would re-fire
+    // bootStaged inside the already-swapped document forever. Null it here —
+    // only a fresh gate decision (fresh reload with a newer pointer) sets it.
     var d = null;
-    try { d = window.__stagedBoot || null; } catch (e) {}
+    try { d = window.__stagedBoot || null; window.__stagedBoot = null; } catch (e) {}
     if (d && m && typeof m.bootStaged === 'function') return m.bootStaged(d);
   } catch (e) {}
 }).catch(function () {});

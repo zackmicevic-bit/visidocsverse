@@ -12,11 +12,37 @@ import { clearDevLicenseCaches } from './licensing-manager.js';
 // original title is restored at the end of boot.
 var __bootTitle0 = 'VisiDocsVerse';
 try { __bootTitle0 = document.title || __bootTitle0; } catch (e) {}
-function bootStage(s) { try { window.__bootStage = s; document.title = 'VisiDocsVerse [boot:' + s + ']'; } catch (e) {} }
+function bootStage(s) {
+  try { window.__bootStage = s; document.title = 'VisiDocsVerse [boot:' + s + ']'; } catch (e) {}
+  // Visible boot pill (v40): desktop shells have no devtools, so the current
+  // boot step is painted bottom-left — a screenshot of a stuck app names the
+  // exact step that never finished. Removed a few seconds after boot.
+  try {
+    let p = document.getElementById('bootPill');
+    if (!p) {
+      p = document.createElement('div');
+      p.id = 'bootPill';
+      p.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:89999;pointer-events:none;background:rgba(10,14,24,.88);color:#9cc2ff;border:1px solid rgba(120,150,200,.45);border-radius:8px;padding:4px 10px;font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;';
+      document.body.appendChild(p);
+    }
+    p.textContent = '◌ boot:' + s;
+  } catch (e) {}
+}
+function bootPillDone() {
+  try { window.__bootDone = true; } catch (e) {}
+  try {
+    const p = document.getElementById('bootPill');
+    if (p) {
+      p.textContent = '● ready ' + (window.__runningWebVersion || '');
+      setTimeout(() => { try { p.remove(); } catch (e) {} }, 2500);
+    }
+  } catch (e) {}
+}
 bootStage('module');
 // Module is running: cancel the inline stall watchdog (index.html) and drop
 // its overlay if it already painted.
 try { clearTimeout(window.__bootTimer); var __bs = document.getElementById('bootStall'); if (__bs) __bs.remove(); } catch (e) {}
+try { clearTimeout(window.__swapWatch); } catch (e) {} // staged-boot watchdog (bundle slim script): the module is running, stand down
 import { initUpdateChecker, checkForUpdates, manualUpdateCheck, showUpdateBanner, hideUpdateBanner, APP_VERSION, WEB_VERSION, needsUpdateCheck } from './update-check.js';
 import { trialStatus, trialEndDate, TRIAL_DAYS } from './trial.js';
 import { origPut, origGet, origKeys, origDelete } from './origstore.js';
@@ -55,9 +81,12 @@ try {
 // a DOM-only pane can sit invisible in a hidden window (looks like "no dialog").
 // os.showMessageBox is an OS-modal native dialog — visible even if the window
 // is hidden — so it is the primary guard; the DOM pane stays as fallback.
-if (typeof Neutralino !== 'undefined') {
+if (typeof Neutralino !== 'undefined' && !window.__neutralinoInitDone) {
   try { window.addEventListener('ready', () => { try { window.__bridgeReady = true; } catch {} }); } catch {} // bridge liveness: client + framework "ready" both need the WS
-  try { Neutralino.init(); } catch {}
+  // Single init per Window (v40): document.write swaps keep the same Window
+  // and the same live bridge — re-initing would open a second socket on a
+  // spent one-time token. The swapped document reuses the live connection.
+  try { Neutralino.init(); window.__neutralinoInitDone = true; } catch {}
   // X-button close. FAIL-SAFE: any error evaluating the guard holds the exit
   // (shows the dialogs) instead of silently quitting — a crash must never
   // look like "no dialog". When the file backup is fresh we exit at once so
@@ -10127,6 +10156,7 @@ async function boot() {
   if (!licensed) { try { exitAppNow(); } catch {} return; }
   try { gatesOk = true; } catch {}
   bootStage('gates-ok');
+  bootStage('licensed');
   // Trial hello / countdown (desktop shells only): first launch names the
   // deal, the last week nudges toward subscribe, expiry names read-only.
   try {
@@ -10149,6 +10179,7 @@ async function boot() {
     : null;
   if (firstTab) rebuild(activeId);
   else { edgeInfo = []; renderDoc(); updateStats(); }
+  bootStage('rebuilt');
   // A stalled intake can persist a progress line ("Picked 3 files — reading…")
   // on its tab — scrub those so a reload never re-shows a stuck state.
   try {
@@ -10175,6 +10206,16 @@ async function boot() {
     }
   } catch {}
   try { markBootOk(); } catch {} // staged OTA boot reporting: clears the boot marker, records last-good
+  // OTA boot report (v39): durable, user-screenshottable proof of what the
+  // booted build actually sees — vault tabs/docs + live bodies. Read by the
+  // up-to-date window's diag line below (docs=N) and by Check screenshots.
+  try {
+    let tabs = 0, docs = 0, bodies = 0;
+    try { tabs = (vault && vault.tabs && vault.tabs.length) || 0; } catch {}
+    try { for (const t of (vault.tabs || [])) docs += ((t && t.docs && t.docs.length) || 0); } catch {}
+    try { bodies = (uni && uni.nodes && uni.nodes.length) || 0; } catch {}
+    localStorage.setItem('visidocsverse.web.lastBootReport.v1', JSON.stringify({ v: runningWebVersion(), at: Date.now(), tabs, docs, bodies }));
+  } catch {}
   // license status + deactivate (left panel): shows which credential holds
   // this machine (Dodo email / key-file email / none) and offers a clean
   // seat move — clearing both caches then re-running the gate, which
@@ -14277,6 +14318,7 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
   window.addEventListener('resize', () => ren.resize());
   try { ensureHelpX(document); } catch {} // every boot-built "?" pop gets its bottom-right × (re-ensured on each open for re-rendered pops)
   bootStage('ready');
+  try { bootPillDone(); } catch (e) {}
   try { document.title = __bootTitle0; } catch (e) {} // boot complete: restore the plain title (tracer stays silent on success)
   // Desktop-shell close-guard self-check: runs ONLY inside the installed app
   // (Neutralino client/NL_* globals and Tauri IPC never exist in the browser

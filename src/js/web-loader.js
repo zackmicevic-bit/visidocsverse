@@ -32,10 +32,10 @@ export const WEB_LOADER_ENABLED = true;
 
 // Code version of THIS module copy. The version actually booted is
 // window.__runningWebVersion (set by the swap, else falls back to this).
-export const WEB_VERSION = '1.0.38';
+export const WEB_VERSION = '1.0.40';
 // Baked boot-shell version. ALSO baked into index.html's inline boot script —
 // src/tools/pack-web-assets.mjs fails loud if the two drift apart.
-export const BUNDLED_WEB_VERSION = '1.0.38';
+export const BUNDLED_WEB_VERSION = '1.0.40';
 
 const CUR = 'visidocsverse.web.current.v1';   // {version, sha256} staged-ready pointer
 const BAK = 'visidocsverse.web.backup.v1';    // previous pointer (rollback target)
@@ -285,6 +285,9 @@ export function neutralinoize(html) {
 // bundled app module can abort before registering anything). Imported
 // dynamically by the inline script only when decideBoot() pointed at staged.
 export async function bootStaged(decision) {
+  // Consume-once, belt-and-braces with the inline swapper (v39): a stale
+  // __stagedBoot on this Window must never drive a second swap.
+  try { window.__stagedBoot = null; } catch {}
   const fail = (msg, detail) => {
     try {
       let d = document.getElementById('stagedBootErr');
