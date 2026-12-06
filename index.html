@@ -355,15 +355,36 @@ Keep them broad yet specific: Use tags for cross-cutting attributes (e.g., #Stat
 // nothing is staged; never throws outward.
 import('./src/js/web-loader.js').then(function (m) {
   try {
+    try { if (window.__swapNote) window.__swapNote('loader-import-ok'); } catch (e) {}
     // Consume-once (v39 restart-loop fix): window.__stagedBoot survives the
     // in-place swap on the same Window, so a stale value would re-fire
     // bootStaged inside the already-swapped document forever. Null it here —
     // only a fresh gate decision (fresh reload with a newer pointer) sets it.
     var d = null;
     try { d = window.__stagedBoot || null; window.__stagedBoot = null; } catch (e) {}
-    if (d && m && typeof m.bootStaged === 'function') return m.bootStaged(d);
-  } catch (e) {}
-}).catch(function () {});
+    if (d && m && typeof m.bootStaged === 'function') {
+      try { if (window.__swapNote) window.__swapNote('swap-start-' + d.version); } catch (e) {}
+      return m.bootStaged(d);
+    }
+    try { if (window.__swapNote) window.__swapNote('swap-nothing-staged'); } catch (e) {}
+  } catch (e) {
+    try { if (window.__swapNote) window.__swapNote('swapper-crashed'); } catch (x) {}
+    try {
+      var b = document.createElement('div');
+      b.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0d1117;color:#ffd9d9;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;font:13px/1.6 system-ui,sans-serif;padding:24px;text-align:center;white-space:pre-wrap;';
+      b.textContent = 'Update swapper crashed: ' + ((e && e.message) || e) + ' — please screenshot this. Your documents are safe.';
+      document.body.appendChild(b);
+    } catch (x) {}
+  }
+}).catch(function (e) {
+  try { if (window.__swapNote) window.__swapNote('loader-import-failed'); } catch (x) {}
+  try {
+    var b2 = document.createElement('div');
+    b2.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0d1117;color:#ffd9d9;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;font:13px/1.6 system-ui,sans-serif;padding:24px;text-align:center;white-space:pre-wrap;';
+    b2.textContent = 'Update loader failed to load: ' + ((e && e.message) || e) + ' — please screenshot this. Your documents are safe; relaunch to retry.';
+    document.body.appendChild(b2);
+  } catch (x) {}
+});
 </script>
 <!-- OTA-LOADER-END -->
 
@@ -373,6 +394,16 @@ import('./src/js/web-loader.js').then(function (m) {
 window.__bootStage = 'html';
 try { document.title = 'VisiDocsVerse [boot:html]'; } catch (e) {}
 window.__bootErrors = [];
+// Swap flight-recorder (v48): the staged-update path runs before any app UI
+// exists and has no devtools on desktop — every phase stamps the window
+// title, so a screenshot of a stuck app names the exact dead step.
+window.__swapPhase = '';
+window.__swapNote = function (s) {
+  try {
+    window.__swapPhase = String(s);
+    document.title = 'VisiDocsVerse [swap:' + String(s) + ']';
+  } catch (e) {}
+};
 window.__reportBootError = function (msg) {
   try { window.__bootErrors.push(String(msg)); } catch (e) {}
   try { document.title = 'VisiDocsVerse [STARTUP FAILED]'; } catch (e) {}

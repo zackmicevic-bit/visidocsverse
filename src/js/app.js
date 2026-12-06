@@ -68,6 +68,7 @@ try {
   var __stagedDecision = decideBoot((() => { try { return window.__runningWebVersion || BUNDLED_WEB_VERSION; } catch (e) { return BUNDLED_WEB_VERSION; } })());
   if (__stagedDecision) {
     try { window.__stagedBoot = __stagedDecision; } catch (e) {}
+    try { if (window.__swapNote) window.__swapNote('gate-staged-' + __stagedDecision.version); } catch (e) {}
     throw new Error('STAGED-BOOT: staged bundle ' + __stagedDecision.version + ' takes over');
   }
   try {

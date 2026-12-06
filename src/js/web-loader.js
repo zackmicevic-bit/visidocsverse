@@ -37,10 +37,10 @@ export const WEB_LOADER_ENABLED = true;
 
 // Code version of THIS module copy. The version actually booted is
 // window.__runningWebVersion (set by the swap, else falls back to this).
-export const WEB_VERSION = '1.0.47';
+export const WEB_VERSION = '1.0.49';
 // Baked boot-shell version. ALSO baked into index.html's inline boot script —
 // src/tools/pack-web-assets.mjs fails loud if the two drift apart.
-export const BUNDLED_WEB_VERSION = '1.0.47';
+export const BUNDLED_WEB_VERSION = '1.0.49';
 
 const CUR = 'visidocsverse.web.current.v1';   // {version, sha256} staged-ready pointer
 const BAK = 'visidocsverse.web.backup.v1';    // previous pointer (rollback target)
@@ -324,6 +324,7 @@ export async function bootStaged(decision) {
   // __stagedBoot must never drive a second swap.
   try { window.__stagedBoot = null; } catch {}
   const fail = (msg, detail) => {
+    try { if (window.__swapNote) window.__swapNote('failed-' + msg); } catch {}
     try {
       let d = document.getElementById('stagedBootErr');
       if (!d) {
@@ -348,6 +349,7 @@ export async function bootStaged(decision) {
       if (!(await verifySha256(bytes, decision.sha256))) return fail('hash-mismatch');
     }
     if (!rec.html.includes('__VDL_BUNDLE__')) return fail('not-a-bundle');
+    try { if (window.__swapNote) window.__swapNote('read-ok-' + decision.version); } catch {}
     const shell = loaderBackend();
     // Consecutive-attempt counting: a crash-looping bundle swaps again on
     // each load and bumps this; decideBoot reverts at 3 with no last-good.
@@ -394,8 +396,10 @@ export async function bootStaged(decision) {
         else head.insertBefore(st, head.firstChild);
       }
     } catch (e) { return fail('css-swap-failed', (e && e.message) || e); }
+    try { if (window.__swapNote) window.__swapNote('css-ok-' + decision.version); } catch {}
     // DOM (the bundle body is script-free — innerHTML executes nothing).
     try { document.body.innerHTML = bodyDom; } catch (e) { return fail('dom-swap-failed', (e && e.message) || e); }
+    try { if (window.__swapNote) window.__swapNote('dom-ok-' + decision.version); } catch {}
     // App module: script-element insertion executes in every WebView2 build
     // (the document.write path that died in the field is never used).
     try {
@@ -403,6 +407,7 @@ export async function bootStaged(decision) {
       s.type = 'module';
       s.textContent = js;
       document.body.appendChild(s);
+      try { if (window.__swapNote) window.__swapNote('module-inserted-' + decision.version); } catch {}
     } catch (e) { return fail('module-swap-failed', (e && e.message) || e); }
     return { ok: true, version: decision.version };
   } catch (e) {
