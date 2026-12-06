@@ -41,7 +41,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, stagedBootAllowed, stageBundle, requestStagedRestart, runningWebVersion } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.35';
+export const APP_VERSION = '1.0.37';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -236,6 +236,12 @@ function placeUpdateBanner() {
 }
 
 export function showUpdateBanner(info, notify, opts) {
+  // Single popup rule: the manual result modal owns the outcome while open —
+  // the delayed auto check must never pop its banner over (or under) it.
+  try {
+    const mm = document.getElementById('updateCheckModal');
+    if (mm && !mm.hidden) return;
+  } catch {}
   const b = document.getElementById('updateBanner');
   if (!b || !info) return;
   const staged = !!(opts && opts.staged);
@@ -361,7 +367,9 @@ export function showUpdateCheckModal(kind, info, detail) {
   if (rs) rs.hidden = true;
   if (kind === 'current') {
     if (t) t.textContent = '✓ You have the latest version';
-    if (b) b.innerHTML = `<div>Visi|Docsverse ${esc(running)} is up to date — no update needed.</div><div class="ucm-ver">Checked just now against the update feed.</div>`;
+    let diag = '';
+    try { diag = 'Running ' + runningWebVersion() + ' · ' + loaderBackend() + '/' + String(location.hostname || '?') + '.'; } catch {}
+    if (b) b.innerHTML = `<div>Visi|Docsverse ${esc(running)} is up to date — no update needed.</div><div class="ucm-ver">Checked just now against the update feed.${diag ? ' ' + esc(diag) : ''}</div>`;
   } else if (kind === 'available' && info) {
     const staged = !!(info && info._staged);
     if (t) t.textContent = `Version ${info.latestVersion} is ready`;
@@ -424,6 +432,7 @@ export async function manualUpdateCheck(notify) {
   let info = null;
   try { info = await fetchLatest(); } catch (e) { info = null; }
   if (!info) {
+    hideUpdateBanner(false); // auto may have popped its banner mid-stage — modal owns the outcome
     showUpdateCheckModal('failed', null, lastUpdateFetchError());
     return 'invalid';
   }
@@ -431,6 +440,7 @@ export async function manualUpdateCheck(notify) {
     ? isNewerWebVersion(running, info.webVersion || info.latestVersion)
     : isNewerVersion(running, info.latestVersion);
   if (!newer) {
+    hideUpdateBanner(false); // auto may have popped its banner mid-stage — modal owns the outcome
     showUpdateCheckModal('current');
     return 'current';
   }
@@ -475,6 +485,7 @@ export async function manualUpdateCheck(notify) {
     const brs = document.getElementById('updateRestartBtn');
     if (brs) brs.hidden = !staged;
   } catch {}
+  hideUpdateBanner(false); // auto may have popped its banner while staging — modal owns the outcome
   showUpdateCheckModal('available', info);
   return 'shown';
 }
