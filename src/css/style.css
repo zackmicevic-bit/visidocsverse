@@ -11,7 +11,29 @@
   input, textarea, select, [contenteditable="true"] { user-select:text; -webkit-user-select:text; -moz-user-select:text; }
   #uniCv { position:absolute; inset:0; cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; }
   .glass { background:var(--glass); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); border:1px solid var(--line); border-radius:14px; box-shadow:0 18px 50px rgba(0,0,0,.5); }
-  #leftPanel { position:absolute; top:16px; left:16px; width:264px; padding:14px 15px; z-index:10; }
+  #leftPanel { position:absolute; top:16px; left:16px; width:264px; padding:14px 15px; z-index:10; display:flex; flex-direction:column; max-height:calc(100vh - 32px); }
+  #leftPanel > :not(#paneScroll) { flex:0 0 auto; }
+  /* middle sliders scroll on short screens; ribbon stays pinned at the bottom.
+     The scroller is visually hidden (wheel/touch still scroll) so its bar
+     can never sit on top of the slider value labels. */
+  #paneScroll { flex:1 1 auto; min-width:0; min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-width:none; -ms-overflow-style:none; }
+  #paneScroll::-webkit-scrollbar { width:0; height:0; display:none; }
+  #paneScroll:focus { outline:none; }
+  /* scroll hint: one-line caption under the Panes row — the only scroll
+     affordance now that the bar is hidden */
+  .scrollhint { text-align:center; font-size:10.5px; color:var(--mut); opacity:.8; padding:2px 0 3px; letter-spacing:.03em; }
+  /* pinned bottom stack: caption → line → ribbon sits tight */
+  .sec-sep.pin-sep { margin:5px 0; }
+  .rowbtns.licribbon { margin-top:4px; }
+  /* license ribbon: LICENSE + Check-for-updates side by side, one row */
+  .rowbtns.licribbon .btn { flex:1 1 0; white-space:nowrap; }
+  /* license pop-out: details on demand, parked left of the pane, ✕ to close */
+  #licPop { position:fixed; left:300px; bottom:16px; z-index:40; width:min(300px,86vw); padding:12px 14px; }
+  #licPop[hidden] { display:none; }
+  .licpop-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; font-size:13px; font-weight:700; letter-spacing:.08em; color:var(--sun); }
+  #licPopClose { background:none; border:none; color:inherit; cursor:pointer; font-size:14px; line-height:1; opacity:.7; padding:0 0 0 8px; }
+  #licPopClose:hover { opacity:1; }
+  @media (max-width:760px) { .rowbtns.licribbon .btn { flex:1 1 100%; } #licPop { left:226px; bottom:8px; } }
   #leftPanel h1 { margin:0; font-size:17px; letter-spacing:.14em; display:flex; align-items:center; gap:4px; }
   #titleLogo { height:24px; width:auto; flex:0 0 auto; }
   /* fixed brand lock: the globe + wordmark always render in the original
@@ -26,6 +48,7 @@
   .searchwrap #searchInput { flex:1 1 auto; min-width:0; width:auto; }
   .searchwrap .sg-help { flex:0 0 auto; }
   #searchPop { margin-top:6px; display:flex; flex-direction:column; gap:3px; max-height:220px; overflow:auto; }
+  #searchPop:empty { display:none; } /* no phantom gap above Folder/Files when no results */
   #searchPop button { background:none; border:0; color:var(--txt); text-align:left; font-size:12.5px; padding:6px 8px; border-radius:7px; cursor:pointer; }
   #searchPop button:hover { background:rgba(95,157,255,.15); }
   #searchPop button span { color:var(--mut); font-size:11px; display:block; }
@@ -33,7 +56,7 @@
   .rowbtns { display:flex; gap:6px; margin-top:10px; flex-wrap:wrap; }
   /* intake grid: Folder + Files share two equal columns, Open spans both
      (= exactly their combined width) while the ? keeps its own corner */
-  .rowbtns.projgrid { display:grid; grid-template-columns:1fr 1fr auto; gap:8px 6px; align-items:center; }
+  .rowbtns.projgrid { display:grid; grid-template-columns:1fr 1fr auto; gap:8px 6px; align-items:center; margin-top:4px; }
   .rowbtns.projgrid #folderBtn, .rowbtns.projgrid #fileBtn { min-width:0; }
   .rowbtns.projgrid #openProjBtn { grid-column:1 / 3; width:100%; }
   /* 3D tilt toggle for the left pane: 30° counter-clockwise (seen from

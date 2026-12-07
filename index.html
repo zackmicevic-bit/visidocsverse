@@ -33,6 +33,7 @@
       <span class="hw"><span class="sg-help" data-sghelp tabindex="0">?</span><div class="sg-help-pop" role="note" data-help-pop="files"><span class="help-text" data-help-text="files">Your files stay right where they are.</span><button class="help-edit-btn" data-help-edit="files" title="Edit this explanation">✎ edit</button></div></span>
       <button class="btn" id="openProjBtn" data-openproj="1" title="Open a project — load / merge a master file from your computer">Open Saved Project</button>
     </div>
+    <div id="paneScroll" tabindex="0">
     <div class="sec-sep"></div>
     <div class="sec-label pers-label"><span>Personalization</span><button class="btn" id="paneTiltBtn" aria-pressed="false" title="Tilt the left pane 30° counter-clockwise (click again to straighten)">↺</button></div>
     <div class="rotrow control-row" title="Universe speed — Pause freezes everything, slider goes down to full stop for slow-motion">
@@ -150,15 +151,12 @@
       </div>
       <span id="paMul" class="value-display">100%</span>
     </div>
+    <div class="scrollhint" title="The panel above scrolls when it doesn't all fit">mouse wheel or &#8593; &#8595; scrolls</div>
     <input type="file" id="fileInput" class="pickhide" multiple accept=".md,.markdown,.txt,.csv,.pdf,.docx,.doc,.xlsx,.xls,.pptx,.ppt,.mp4,.mov,.mp3,.wav,.jpg,.jpeg,.png">
     <input type="file" id="folderInput" class="pickhide" webkitdirectory>
-    <div class="sec-sep"></div>
-    <div class="sec-label"><span>License</span></div>
-    <div id="licStatus" style="font-size:11px;color:var(--mut);line-height:1.5;overflow-wrap:anywhere;">checking…</div>
-    <div id="trialStatus" hidden></div>
-    <div class="rowbtns"><button class="btn" id="licDeactivateBtn" title="Remove the license from this machine and free its seat — the Activate window appears so a key can be entered again">Deactivate this machine</button></div>
-    <div class="rowbtns"><button class="btn" id="updateCheckBtn" title="Check now for a newer VisiDocsverse version (the same anonymous version check the app runs automatically after startup)">Check for updates…</button></div>
-    <div class="rowbtns"><button class="btn danger" id="trialSubscribeBtn" hidden title="Open the VisiDocsverse checkout page to subscribe">Subscribe — $4/month</button><button class="btn" id="trialKeyBtn" hidden title="Enter a license key you already have">Enter key…</button></div>
+    </div>
+    <div class="sec-sep pin-sep"></div>
+    <div class="rowbtns licribbon"><button class="btn" id="licPopBtn" title="License details — status, deactivate, subscription">LICENSE</button><button class="btn" id="updateCheckBtn" title="Check now for a newer VisiDocsverse version (the same anonymous version check the app runs automatically after startup)">Check for updates…</button></div>
   </div>
   <div id="docPanel" class="glass">
     <div id="docScroll">
@@ -304,6 +302,13 @@ Keep them broad yet specific: Use tags for cross-cutting attributes (e.g., #Stat
   <div class="ucm-head"><h3 id="ucmTitle">Software update</h3><button id="ucmClose" title="Close this window">✕</button></div>
   <div id="ucmBody"></div>
   <div class="rowbtns"><button class="btn" id="ucmRestart" hidden title="Restart now into the staged update (no reinstall)">Restart</button><button class="btn" id="ucmDownload" hidden title="Open the download page">Download</button><button class="btn" id="ucmOk" title="Close this window">Close</button></div>
+</div>
+<div id="licPop" class="glass" hidden role="dialog" aria-label="License details">
+  <div class="licpop-head"><span>LICENSE</span><button id="licPopClose" title="Close">✕</button></div>
+  <div id="licStatus" style="font-size:11px;color:var(--mut);line-height:1.5;overflow-wrap:anywhere;">checking…</div>
+  <div id="trialStatus" hidden></div>
+  <div class="rowbtns"><button class="btn" id="licDeactivateBtn" title="Remove the license from this machine and free its seat — the Activate window appears so a key can be entered again">Deactivate this machine</button></div>
+  <div class="rowbtns"><button class="btn danger" id="trialSubscribeBtn" hidden title="Open the VisiDocsverse checkout page to subscribe">Subscribe — $4/month</button><button class="btn" id="trialKeyBtn" hidden title="Enter a license key you already have">Enter key…</button></div>
 </div>
 <div id="pickModal" class="glass" hidden>
   <h3 id="pickTitle">Copy constellation</h3>

@@ -10321,6 +10321,46 @@ async function boot() {
       ucb.dataset.wired = '1';
       ucb.onclick = () => { try { manualUpdateCheck(toast); } catch {} };
     }
+    // license ribbon pop-out (left pane): LICENSE opens the details panel,
+    // ✕ (or Esc) closes it. Status/buttons inside are the moved license
+    // section, so existing syncLic/trial wiring keeps working untouched.
+    const lpb = document.getElementById('licPopBtn');
+    const lp = document.getElementById('licPop');
+    const showLicPop = () => { try { if (lp) lp.hidden = false; } catch {} };
+    const hideLicPop = () => { try { if (lp) lp.hidden = true; } catch {} };
+    if (lpb && !lpb.dataset.wired) {
+      lpb.dataset.wired = '1';
+      lpb.onclick = () => showLicPop();
+    }
+    const lpc = document.getElementById('licPopClose');
+    if (lpc && !lpc.dataset.wired) {
+      lpc.dataset.wired = '1';
+      lpc.onclick = () => hideLicPop();
+    }
+    if (lp && !lp.dataset.escwired) {
+      lp.dataset.escwired = '1';
+      document.addEventListener('keydown', (e) => {
+        try { if (e && e.key === 'Escape' && lp && !lp.hidden) hideLicPop(); } catch {}
+      }, true);
+    }
+    // hidden pane scroller (its bar is visually hidden): ↑/↓ scroll it when
+    // focus sits on the pane's buttons/labels. Sliders and text inputs keep
+    // their native arrow behavior (guard below returns early for them).
+    const ps = document.getElementById('paneScroll');
+    const lpane = document.getElementById('leftPanel');
+    if (ps && lpane && !ps.dataset.arrowwired) {
+      ps.dataset.arrowwired = '1';
+      lpane.addEventListener('keydown', (e) => {
+        try {
+          if (!e || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+          const t = e.target;
+          if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+          if (!ps.contains(t)) return;
+          e.preventDefault();
+          ps.scrollBy({ top: (e.key === 'ArrowDown' ? 1 : -1) * 48, behavior: 'smooth' });
+        } catch {}
+      });
+    }
   } catch {}
   try { markBootOk(); } catch {} // staged OTA boot reporting: clears the boot marker, records last-good
   // OTA boot report (v39): durable, user-screenshottable proof of what the
