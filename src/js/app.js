@@ -6042,16 +6042,27 @@ const MANUAL_PDF_SHA256 = '97fbe8852e4f404fb832674fad4c5c969f49b25b8ae4f689e24c3
 // the global ask-where-to-save is on), while a .zip follows the global rule
 // and pops the picker — identical treatment to Save project's file.
 const MANUAL_PDF_ZIP = 'VisiDocsverse-User-Manual.zip';
+const MANUAL_PDF_ASSETS = 'src/assets/manual/visidocsverse-user-manual.pdf'; // installed desktop layout (repo/inno path rewrite)
+async function fetchManualPdfBytes(query) {
+  // Installed layout first, workspace layout second — every pack keeps working.
+  const seen = [];
+  for (const p of [MANUAL_PDF_ASSETS, MANUAL_PDF_PATH]) if (!seen.includes(p)) seen.push(p);
+  let last = null;
+  for (const p of seen) {
+    try {
+      const r = await fetch(p + (query || ''), { cache: 'no-store' });
+      if (r && r.ok) return await r.arrayBuffer();
+      last = r;
+    } catch {}
+  }
+  throw new Error('HTTP ' + (last && last.status));
+}
 let manualPdfZip = null, manualPdfZipReady = null;
 function prefetchManualPdf() {
   if (manualPdfZip && manualPdfZip.byteLength) return Promise.resolve(manualPdfZip);
   if (!manualPdfZipReady) {
     manualPdfZipReady = (async () => {
-      let r = null;
-      try { r = await fetch(MANUAL_PDF_PATH + '?dev=' + Date.now(), { cache: 'no-store' }); } catch {}
-      if (!r || !r.ok) r = await fetch(MANUAL_PDF_PATH);
-      if (!r || !r.ok) throw new Error('HTTP ' + (r && r.status));
-      const b = await r.arrayBuffer();
+      const b = await fetchManualPdfBytes('?dev=' + Date.now()).catch(() => fetchManualPdfBytes(''));
       if (!b || !b.byteLength) throw new Error('empty file');
       const fflate = await import('./vendor/fflate.mjs');
       const zipSync = fflate.zipSync || (fflate.default || {}).zipSync;
@@ -6071,7 +6082,7 @@ async function downloadUserManual() {
       // Prefer the bundled-resource API: the exact shipped bytes with no HTTP
       // layer (MIME, query-string, range handling) in the middle.
       if (Neutralino.resources && typeof Neutralino.resources.readBinaryFile === 'function') {
-        const cands = ['/' + MANUAL_PDF_PATH, MANUAL_PDF_PATH];
+        const cands = [...new Set(['/' + MANUAL_PDF_PATH, MANUAL_PDF_PATH, '/src/assets/manual/visidocsverse-user-manual.pdf', 'src/assets/manual/visidocsverse-user-manual.pdf'])];
         for (const c of cands) {
           try {
             const ab = await Neutralino.resources.readBinaryFile(c);
@@ -6080,11 +6091,7 @@ async function downloadUserManual() {
         }
       }
       if (!bytes) {
-        let r = null;
-        try { r = await fetch(MANUAL_PDF_PATH + '?dev=' + Date.now(), { cache: 'no-store' }); } catch {}
-        if (!r || !r.ok) r = await fetch(MANUAL_PDF_PATH);
-        if (!r || !r.ok) throw new Error('HTTP ' + (r && r.status));
-        const buf = await r.arrayBuffer();
+        const buf = await fetchManualPdfBytes('?dev=' + Date.now()).catch(() => fetchManualPdfBytes(''));
         if (buf && buf.byteLength) bytes = new Uint8Array(buf);
       }
     } catch (e) { try { await infoDlg('Manual download failed', 'Could not load the manual (' + ((e && e.message) || e) + '). Nothing was written.'); } catch {} return; }
@@ -6162,7 +6169,7 @@ async function downloadUserManual() {
         types: [{ description: 'PDF document', accept: { 'application/pdf': ['.pdf'] } }]
       });
       toast('Fetching user manual…');
-      const buf = await (await fetch(MANUAL_PDF_PATH, { cache: 'no-store' })).arrayBuffer();
+      const buf = await fetchManualPdfBytes('');
       const w = await handle.createWritable();
       await w.write(new Blob([buf], { type: 'application/pdf' }));
       await w.close();
@@ -12467,7 +12474,10 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
   ren.triOrb = triOrb;
   ren.docIcon = docIcon;
   ren.vivid = false; // nebula retired: vivid stays off everywhere
-  fetch('src/assets/overlays.json').then(r => r.json()).then(list => ren.loadOverlays(list)).catch(() => {});
+  // Installed desktop layout serves this manifest from src/assets/ (repo/inno
+  // path rewrite); the workspace serves it from src/. Try the installed path
+  // first, fall back to the workspace path — either way a miss keeps gradients.
+  fetch('src/assets/overlays.json').then(r => { if (!r.ok) throw 0; return r.json(); }).catch(() => fetch('src/assets/overlays.json').then(r => r.json())).then(list => ren.loadOverlays(list)).catch(() => {});
   const ovSlider = $('#ovAlpha'), ovLbl = $('#ovMul'), ovBtnEl = $('#ovBtn');
   ovSlider.value = Math.round(ovAlpha * 100);
   const syncOv = () => { ovLbl.textContent = Math.round(ovAlpha * 100) + '%'; ren.overlayAlpha = ovAlpha; saveUi(); };
@@ -12625,13 +12635,15 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
   // URL if the absolute one fails (e.g. file:// desktop contexts).
   const backdropImgs = new Map(BACKDROPS.map(f => {
     const rel = 'src/assets/backdrops/' + f;
+    const relAssets = 'src/assets/backdrops/' + f; // installed desktop layout (repo/inno path rewrite)
+    const abs = (u) => { try { return Renderer.absSrc(u); } catch { return u; } };
+    const cands = [];
+    for (const u of [rel, relAssets]) for (const v of [abs(u), u]) if (!cands.includes(v)) cands.push(v);
     const im = new Image();
-    im.onerror = () => {
-      if (im.__fb || im.src === rel) return;
-      im.__fb = true;
-      try { im.src = rel; } catch {}
-    };
-    try { im.src = Renderer.absSrc(rel); } catch { im.src = rel; }
+    let ci = 0;
+    const arm = () => { if (ci < cands.length) { try { im.src = cands[ci++]; } catch { arm(); } } };
+    im.onerror = arm;
+    arm();
     return [f, im];
   }));
   const applyBackdrop = () => {
