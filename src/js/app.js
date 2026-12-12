@@ -3840,13 +3840,23 @@ function syncSimpleOrb2Btn() {
     ? 'Plain-body-2 mode is ON — click to restore photo overlays'
     : 'Plain Body 2: original blue orbs with the photo overlays stripped';
 }
+// document icons only have something to change when a document or tag body is
+// on screen — theme bodies always keep their orbs (a MAIN/TAGS-only feature).
+// Fail-open: any error means eligible, so this guard can never wedge the button.
+function docIconEligible() {
+  try {
+    const u = (typeof uni !== 'undefined') ? uni : null;
+    if (!u || !u.nodes || !u.nodes.length) return false;
+    return u.nodes.some(n => !/^theme_/.test((n && n.id) || ''));
+  } catch { return true; }
+}
 function syncDocIconBtn() {
   const b = $('#docIconBtn');
   if (!b) return;
   b.classList.toggle('on', docIcon);
   b.title = docIcon
     ? 'Document-icon mode is ON — click to restore orbs'
-    : 'Turn bodies into document icons: plain white page icons instead of orbs (same sizes, labels, tethers and selection) — only available in MAIN and TAGS view modes (theme bodies always stay round)';
+    : 'Turn bodies into document icons: plain white page icons instead of orbs (same sizes, labels, tethers and selection) — only available in MAIN and TAGS view modes (theme bodies always stay round; in a Thematic view, clicking it says so instead of switching)';
 }
 function syncTriOrbBtn() {
   const b = $('#triOrbBtn');
@@ -13372,6 +13382,11 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
   syncTriOrbBtn();
   const docIconBtn = $('#docIconBtn');
   if (docIconBtn) docIconBtn.onclick = () => {
+    if (!docIconEligible()) { // theme-only view (or empty canvas): pages would change nothing — say so instead of fake-toggling
+      if (docIcon) { docIcon = false; ren.docIcon = false; syncDocIconBtn(); saveUi(); }
+      toast('Document icons need MAIN or TAGS view — theme orbs always stay round');
+      return;
+    }
     docIcon = !docIcon;
     if (docIcon) triOrb = false; // one shape at a time
     ren.docIcon = docIcon;
