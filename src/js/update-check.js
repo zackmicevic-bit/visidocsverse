@@ -44,7 +44,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, runningWebVersion, stageBundleToDisk } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.73';
+export const APP_VERSION = '1.0.74';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -402,7 +402,8 @@ export async function checkForUpdates(notify) {
 // Manual-check result modal: a persistent centered dialog (NOT a toast — it
 // never auto-dismisses, closing only via ✕ or Close). Three states, each
 // naming the running version so there is no ambiguity:
-//   'current'   — "✓ You have the latest version" + running version.
+//   'current'   — "✓ You have the latest version" + running version (+ the
+//                 feed's notes when they describe this exact version).
 //   'available' — new version + notes + running version, with Restart
 //                 (when staged) / Download actions that proxy the banner's.
 //   'failed'    — what went wrong + running version + retry hint.
@@ -422,7 +423,18 @@ export function showUpdateCheckModal(kind, info, detail) {
     if (t) t.textContent = '✓ You have the latest version';
     // v64: version + checked line only. No backend/hostname (v63), no
     // docs/tabs census (v64) — neither means anything to the user.
-    if (b) b.innerHTML = `<div>Visi|Docsverse ${esc(running)} is up to date — no update needed.</div><div class="ucm-ver">Checked just now.</div>`;
+    // v73: when the feed confirms our exact version, its notes describe the
+    // build that's running — show them so the up-to-date screen answers "what
+    // changed" right after an update (the banner only ever shows pre-update,
+    // rendered by the old version's code, so without this the changelog is
+    // unreachable once you're current). Guarded by version equality: a
+    // dev-newer-than-feed runner must not wear the older feed's notes.
+    let newBits = '';
+    try {
+      const latest = (info && (info.isWebUpdate ? (info.webVersion || info.latestVersion) : info.latestVersion)) || '';
+      if (info && latest && cmpVer(running, latest) === 0) newBits = whatsNewHtml(info);
+    } catch { newBits = ''; }
+    if (b) b.innerHTML = `<div>Visi|Docsverse ${esc(running)} is up to date — no update needed.</div><div class="ucm-ver">Checked just now.</div>${newBits}`;
   } else if (kind === 'available' && info) {
     const staged = !!(info && info._staged);
     if (t) t.textContent = `Version ${info.latestVersion} is ready`;
@@ -492,7 +504,7 @@ export async function manualUpdateCheck(notify) {
     : isNewerVersion(running, info.latestVersion);
   if (!newer) {
     hideUpdateBanner(false); // auto may have popped its banner mid-stage — modal owns the outcome
-    showUpdateCheckModal('current');
+    showUpdateCheckModal('current', info);
     return 'current';
   }
   // v56: zero-friction — stage to disk now (awaited: the user explicitly
