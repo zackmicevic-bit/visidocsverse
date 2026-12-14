@@ -44,7 +44,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, runningWebVersion, stageBundleToDisk } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.77';
+export const APP_VERSION = '1.0.78';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -256,8 +256,27 @@ function pillDiagHtml() {
     const fit = document.getElementById('fitBtn');
     const state = !org ? 'absent from the page'
       : (org.hidden ? 'in the page but hidden' : ((org.offsetParent === null) ? 'in the page but not shown' : 'present and shown'));
+    // v78: geometry pinpoints "present but invisible" — size, label, parent.
+    let geom = '';
+    try {
+      if (org) {
+        const r = org.getBoundingClientRect();
+        const p = org.parentNode;
+        const sibs = p ? [...p.children].indexOf(org) : -1;
+        geom = ` · ORG ${((org.textContent || '').trim()) ? 'labelled' : 'UNLABELLED'} ${Math.round(r.width)}x${Math.round(r.height)} in ${(p && p.id) ? '#' + p.id : '?'}[${sibs}]`;
+      }
+    } catch {}
     let fix = '';
-    if (!org || org.hidden || org.offsetParent === null) {
+    // v78: repair triggers not just when missing/hidden, but when present yet
+    // unlabelled or zero-width (the field's "present and shown" ghost).
+    let needsFix = (!org || org.hidden || org.offsetParent === null);
+    try {
+      if (org && !needsFix) {
+        const r0 = org.getBoundingClientRect();
+        if (!((org.textContent || '').trim()) || r0.width < 5) needsFix = true;
+      }
+    } catch {}
+    if (needsFix) {
       try {
         const vx = (typeof window !== 'undefined' && window.__visidocsverse) || {};
         if (typeof vx.pillAudit === 'function') vx.pillAudit();
@@ -269,7 +288,7 @@ function pillDiagHtml() {
       } catch { fix = ' — auto-fix did not take'; }
     }
     const wired = (fit && typeof fit.onclick === 'function') ? 'wired' : 'NOT wired';
-    return `<div class="ucm-ver">Pill check: ${btns.length} buttons · ORGANIZE ${state}${fix} · pill buttons ${wired}.</div>`;
+    return `<div class="ucm-ver">Pill check: ${btns.length} buttons · ORGANIZE ${state}${fix} · pill buttons ${wired}.${geom}</div>`;
   } catch { return ''; }
 }
 

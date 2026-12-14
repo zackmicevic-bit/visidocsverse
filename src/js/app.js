@@ -13626,6 +13626,22 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
           f.classList.remove('split-r'); f.classList.add('split-m');
         }
       } catch {}
+      // v78: a present-but-invisible ORGANIZE (empty label, hiding inline
+      // style, stranded outside its split) is re-seated: label restored,
+      // hiding cleared, moved into distSplit at canonical index, split-r on.
+      try {
+        const o2 = byId('organizeBtn'), ds2 = byId('distSplit');
+        if (o2) {
+          try { o2.hidden = false; } catch {}
+          try { if (o2.style) { o2.style.display = ''; o2.style.width = ''; o2.style.visibility = ''; o2.style.opacity = ''; } } catch {}
+          try { if (!((o2.textContent || '').trim())) o2.textContent = 'Organize'; } catch {}
+          try { if (!o2.classList.contains('split-r')) o2.classList.add('split-r'); } catch {}
+          if (ds2 && o2.parentNode !== ds2) {
+            const spec = (PILL_SPEC.find(s => s[1] === 'distSplit') || [])[2] || [];
+            place(ds2, spec, 2, o2);
+          }
+        }
+      } catch {}
     } catch {}
   }
   try { reconcilePillDom(); } catch {}
@@ -13636,7 +13652,16 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
   let pillRepairs = 0;
   const pillAudit = () => {
     try {
-      if (!document.getElementById('organizeBtn')) {
+      const o = document.getElementById('organizeBtn');
+      // v78: audit the ghost too — present but unlabelled or zero-width.
+      let bad = !o;
+      try {
+        if (o && !bad) {
+          const r = o.getBoundingClientRect();
+          if (!((o.textContent || '').trim()) || r.width < 5) bad = true;
+        }
+      } catch {}
+      if (bad) {
         if (pillRepairs >= 5) return false;
         pillRepairs++;
         reconcilePillDom();
