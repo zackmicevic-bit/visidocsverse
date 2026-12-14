@@ -13539,6 +13539,96 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
     toast(tetherDashed ? 'Dashed tethers on' : 'Solid tethers restored');
   };
   syncTetherDashedBtn();
+  // bottom-pill DOM reconciliation (OTA self-heal): some installs in the
+  // field run new JS over an older pill DOM (their shell predates a button),
+  // so a wired button is simply absent — no error, just a missing partition
+  // (field case: ORGANIZE invisible on shells predating v72). Before wiring
+  // anything, reconcile the pill against the canonical spec below — the
+  // exact markup index.html ships, learned from the working partitions —
+  // inserting any missing button into its split at its canonical position.
+  // Idempotent: existing elements are never moved, retitled, or relabeled,
+  // with one deliberate exception — when ORGANIZE is ensured into a
+  // two-partition-era split, Fit flips split-r→split-m so the divider sits
+  // exactly like the other three-partition splits.
+  const PILL_SPEC = [
+    ['#hintBar .hb-return', null, [
+      ['returnBtn', '', 'Return to the previous view — the lens, sun, canvas and camera as they were before the last change', '↩ Return', null],
+    ]],
+    ['#hintBar .hb-btns', null, [
+      ['tipsBtn', '', 'Hide the tips below the pill buttons (buttons stay)', '▾ Tips', null],
+      ['hvBtn', '', 'Hover highlight on — hovering a body lights up its row (click to turn off)', 'Hover peek', null],
+    ]],
+    ['#hintBar .hb-btns', 'distSplit', [
+      ['autoBtn', 'split-l', 'Auto-distribute: pin bodies in a fit-to-canvas orb (orbital motion overridden while on)', 'Distribute', null],
+      ['fitBtn', 'split-m', 'Fit: recenter and frame every body on screen (zooms out or in as needed), enlarging any orb below readable size', 'Fit', null],
+      ['organizeBtn', 'split-r', 'Organize: pin every body in a tidy grid that fits the screen (orbital motion overridden while on)', 'Organize', null],
+    ]],
+    ['#hintBar .hb-btns', 'tetherSplit', [
+      ['isoBtn', 'split-l', 'Show/hide the tether lines between bodies (bodies always stay)', 'Tethers', null],
+      ['tetherDotsBtn', 'split-m', 'Dotted tethers: draw the tether lines as spaced dots instead of solid lines', '2', null],
+      ['tetherSparseBtn', 'split-m', 'Sparse tethers: widely-spaced dots for crowded canvases, minimally obtrusive', '3', null],
+      ['tetherDashedBtn', 'split-r', 'Dashed tethers: long dashes set far apart, barely-there links for crowded canvases', '4', null],
+    ]],
+    ['#hintBar .hb-btns', 'plainSplit', [
+      ['simpleOrbBtn', 'split-l', 'Plain Body: flat white discs with a thin black outline (photo + glow overlays off)', 'Plain Body', null],
+      ['simpleOrb2Btn', 'split-r', 'Plain Body 2: original blue orbs with the photo overlays stripped', '2', null],
+    ]],
+    ['#hintBar .hb-btns', 'shapeSplit', [
+      ['triOrbBtn', 'split-l', 'Triangles: upside-down triangles instead of orbs (same colors, same sizes)', 'Body to ▼', null],
+      ['docIconBtn', 'split-r', 'Turn bodies into document icons: plain white page icons instead of orbs (same sizes, labels, tethers and selection) — only available in MAIN and TAGS view modes (theme bodies always stay round; in a Thematic view, clicking it says so instead of switching)', null, '<svg viewBox="0 0 12 14" aria-hidden="true" style="height:1.1em;width:auto;vertical-align:-0.2em;margin:0 4px 0 1px"><path d="M2 0h6l4 4v9a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V1a1 1 0 0 1 1-1z" fill="#ffffff" stroke="#000000" stroke-width="1"/><path d="M8 0l4 4H8z" fill="#c7d0dd"/><path d="M3 6.6h6M3 9h6M3 11.4h4" stroke="#7c8798" stroke-width="1" fill="none"/></svg>'],
+    ]],
+  ];
+  function reconcilePillDom() {
+    try {
+      const row = document.querySelector('#hintBar .hb-btns');
+      const ret = document.querySelector('#hintBar .hb-return');
+      if (!row) return;
+      const byId = (id) => { try { return document.getElementById(id); } catch { return null; } };
+      const mkBtn = (id, cls, title, label, html) => {
+        const b = document.createElement('button');
+        b.id = id;
+        if (cls) b.className = cls;
+        if (title) b.title = title;
+        if (html != null) b.innerHTML = html; else b.textContent = label;
+        return b;
+      };
+      const ensureSplit = (splitId) => {
+        let s = byId(splitId);
+        if (s) return s;
+        s = document.createElement('span');
+        s.className = 'splitab';
+        s.id = splitId;
+        row.appendChild(s);
+        return s;
+      };
+      // canonical position: before the next spec sibling already present in
+      // this parent, else at the end (existing elements are never disturbed)
+      const place = (parent, kids, idx, el) => {
+        for (let k = idx + 1; k < kids.length; k++) {
+          const nxt = byId(kids[k][0]);
+          if (nxt && nxt.parentNode === parent) { parent.insertBefore(el, nxt); return; }
+        }
+        parent.appendChild(el);
+      };
+      for (const [parentSel, splitId, kids] of PILL_SPEC) {
+        const parent = splitId ? ensureSplit(splitId) : (parentSel === '#hintBar .hb-return' ? ret : row);
+        if (!parent) continue;
+        kids.forEach(([id, cls, title, label, html], idx) => {
+          const el = byId(id);
+          if (!el) place(parent, kids, idx, mkBtn(id, cls, title, label, html));
+          else if (splitId && el.parentNode !== parent) place(parent, kids, idx, el); // adopt stray partition into its split (move, keep element)
+        });
+      }
+      // two-partition-era Fit: once ORGANIZE is ensured, Fit wears split-m
+      try {
+        const o = byId('organizeBtn'), f = byId('fitBtn');
+        if (o && f && f.classList.contains('split-r') && !f.classList.contains('split-m')) {
+          f.classList.remove('split-r'); f.classList.add('split-m');
+        }
+      } catch {}
+    } catch {}
+  }
+  try { reconcilePillDom(); } catch {}
   // bottom pill "Tips" toggle: collapses only the tip rows, buttons always stay
   const tipsBtn = $('#tipsBtn');
   if (tipsBtn) tipsBtn.onclick = () => {
@@ -14749,7 +14839,7 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
     if (!f) return;
     await absorbMasterIntoCanvas(f);
   };
-            window.__visidocsverse = { get uni() { return uni; }, get unis() { return unis; }, get thematicThemes() { return thematicThemes; }, ren, vault, rebuild, rebuildAllTabs, entangleSync, renderTabs, switchCanvas, closeCanvas, removeFromCanvas, deleteEverywhere, removeAllFromCanvas, removeIdsFromCanvas, removeUniverseFromCanvas, toggleAssoc: (...a) => vault.toggleAssoc(...a), confirmDlg, infoDlg, openPickModal, setLog, syncIntakeLog, dismissIntakeLog, saveIntakeReport, selFan, openSrcPop, closeSrcPop, srcSection, buildBackupObject, applyBackupObject, mergeBackupObject, looksLikeBackup, countBackupDocs, collectHandoffData, renderHandoffText, openHandoffModal, setNotes, renderNotesPane, restoreMasterFromFile, absorbMasterIntoCanvas, ingestFiles, getDropFiles, nativeFolderImport, readFileAsText, intakeAllowed, cleanName, deleteTag, deleteTagEverywhere, mergeTags, renameTag, renameTagConfirm, openTagRenameEditor, openTagPop, closeTagPop, openHowStart, closeHowStart, downloadUserManual, showCloseGuardPane, hideCloseGuardPane, needsBackupGuard, markBackupDirty, exitAppNow, showAssoc, hideAssoc, showAssocAll, clearAssoc, focusAssocDoc, toggleSnapCenter, get snapCenter() { return snapCenter; }, saveAllProjects, lastLoadError: null, lastLoadInfo: null, get activeId() { return activeId; }, defocusSun, getNote, saveNote, deleteNote, getThematicWhole, wholeVisidocsverseDocs, get thematicWhole() { return thematicWhole; }, get wholeThemes() { return wholeThemes; }, get helpTexts() { return { ...helpTexts }; }, openHelpEditor, helpEditAllowed, DEFAULT_HELP, eula: { accepted: () => eulaAccepted(), show: () => showEulaModal() }, update: { version: APP_VERSION, gate: () => needsUpdateCheck(), check: (n) => checkForUpdates(n || toast), show: (info, n) => showUpdateBanner(info, n || toast), hide: (r) => hideUpdateBanner(r !== false), webVersion: WEB_VERSION, running: () => runningWebVersion(), backend: () => loaderBackend(), restart: () => { try { toast('Updates apply by themselves next time you open the app — nothing to press.'); } catch (e) {} } }, get lastSeed() { return lastSeedCount; }, license: { verify: (t) => verifyLicenseKey(t), gate: () => needsLicenseGate(), show: (note) => showLicenseModal(note), dodoStartup: () => verifyLicenseOnStartup(), dodoActivate: (k, n) => activateLicenseKey(k, n), dodoDeactivate: () => deactivateLicenseRemote(), trial: { status: () => trialStatus(), endDate: (s) => trialEndDate(s), days: TRIAL_DAYS, readonly: () => isTrialReadOnly(), paywall: () => openTrialPaywall(), subscribe: () => openSubscribePage(), expiredModal: (st) => showTrialExpiredModal(st) } } };
+            window.__visidocsverse = { get uni() { return uni; }, get unis() { return unis; }, get thematicThemes() { return thematicThemes; }, ren, vault, rebuild, rebuildAllTabs, entangleSync, renderTabs, switchCanvas, closeCanvas, removeFromCanvas, deleteEverywhere, removeAllFromCanvas, removeIdsFromCanvas, removeUniverseFromCanvas, toggleAssoc: (...a) => vault.toggleAssoc(...a), confirmDlg, infoDlg, openPickModal, setLog, syncIntakeLog, dismissIntakeLog, saveIntakeReport, selFan, openSrcPop, closeSrcPop, srcSection, buildBackupObject, applyBackupObject, mergeBackupObject, looksLikeBackup, countBackupDocs, collectHandoffData, renderHandoffText, openHandoffModal, setNotes, renderNotesPane, restoreMasterFromFile, absorbMasterIntoCanvas, ingestFiles, getDropFiles, nativeFolderImport, readFileAsText, intakeAllowed, cleanName, deleteTag, deleteTagEverywhere, mergeTags, renameTag, renameTagConfirm, openTagRenameEditor, openTagPop, closeTagPop, openHowStart, closeHowStart, downloadUserManual, showCloseGuardPane, hideCloseGuardPane, needsBackupGuard, markBackupDirty, exitAppNow, showAssoc, hideAssoc, showAssocAll, clearAssoc, focusAssocDoc, toggleSnapCenter, get snapCenter() { return snapCenter; }, saveAllProjects, reconcilePillDom, lastLoadError: null, lastLoadInfo: null, get activeId() { return activeId; }, defocusSun, getNote, saveNote, deleteNote, getThematicWhole, wholeVisidocsverseDocs, get thematicWhole() { return thematicWhole; }, get wholeThemes() { return wholeThemes; }, get helpTexts() { return { ...helpTexts }; }, openHelpEditor, helpEditAllowed, DEFAULT_HELP, eula: { accepted: () => eulaAccepted(), show: () => showEulaModal() }, update: { version: APP_VERSION, gate: () => needsUpdateCheck(), check: (n) => checkForUpdates(n || toast), show: (info, n) => showUpdateBanner(info, n || toast), hide: (r) => hideUpdateBanner(r !== false), webVersion: WEB_VERSION, running: () => runningWebVersion(), backend: () => loaderBackend(), restart: () => { try { toast('Updates apply by themselves next time you open the app — nothing to press.'); } catch (e) {} } }, get lastSeed() { return lastSeedCount; }, license: { verify: (t) => verifyLicenseKey(t), gate: () => needsLicenseGate(), show: (note) => showLicenseModal(note), dodoStartup: () => verifyLicenseOnStartup(), dodoActivate: (k, n) => activateLicenseKey(k, n), dodoDeactivate: () => deactivateLicenseRemote(), trial: { status: () => trialStatus(), endDate: (s) => trialEndDate(s), days: TRIAL_DAYS, readonly: () => isTrialReadOnly(), paywall: () => openTrialPaywall(), subscribe: () => openSubscribePage(), expiredModal: (st) => showTrialExpiredModal(st) } } };
     try { Object.assign(window.__visidocsverse, { docApaInfo, docApaText, docApaHtml, copyApaCite, apaSentenceCase, apaTitleCaseJournal, apaAuthorText, mediaKind, hydrateMedia, fileTypeKey, notesImageDrop, deleteNoteEntry, setNotes, closeNotesPane, renderNotesPane, openNotePop, closeNotePop, openNoteEditor, closeNoteEditor, resolveCiteMeta, origPut, origGet, get notesOpen() { return notesOpen; }, get notesDocId() { return notesDocId; }, get shownId() { return shownId; }, get paneId() { return paneId; } }); } catch {} // notes/APA handles for scripted checks
   try { Object.assign(window.__visidocsverse, { diskUsable, diskVaultDir, diskVaultLabel, diskPut, diskGetBlob, diskListKeys, migrateIdbOriginalsToDisk, origBlob, purgeImages }); } catch {} // disk-vault handles for scripted checks
   window.addEventListener('resize', () => ren.resize());

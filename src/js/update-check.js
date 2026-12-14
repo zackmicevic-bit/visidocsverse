@@ -44,7 +44,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, runningWebVersion, stageBundleToDisk } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.74';
+export const APP_VERSION = '1.0.75';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -310,6 +310,14 @@ export function showUpdateBanner(info, notify, opts) {
   // licensing, not updating — it only confused the popup.
   const cp = document.getElementById('updateCopyBtn');
   if (cp) cp.hidden = !!(info.isWebUpdate && WEB_LOADER_ENABLED);
+  // "Close app": the banner's instruction is "close the app and open it
+  // again", so the banner carries the button that does it — same guarded
+  // exit the window X runs (unsaved work detours to the backup guard,
+  // otherwise the real process exit; the staged update then applies on the
+  // next launch). Web updates only: an installer update needs Download, and
+  // closing alone would never apply it.
+  const ca = document.getElementById('updateCloseAppBtn');
+  if (ca) ca.hidden = !(info.isWebUpdate && WEB_LOADER_ENABLED);
   // v62: the static footer hint repeats the one-line instruction above for
   // web updates — hide it there so the popup says it once.
   try {
@@ -574,6 +582,25 @@ export function initUpdateChecker(notify, hooks) {
     if (l) l.onclick = () => hideUpdateBanner(true);
     const cp = document.getElementById('updateCopyBtn');
     if (cp) cp.onclick = () => copyReceiptSearch(notify);
+    // "Close app": the same guarded exit the window X runs — unsaved work
+    // detours to the backup guard pane, otherwise the real process exit, so
+    // the staged update applies on the next launch. Never records a
+    // dismissal (the version is about to change anyway).
+    const cab = document.getElementById('updateCloseAppBtn');
+    if (cab && !cab.dataset.wired) {
+      cab.dataset.wired = '1';
+      cab.onclick = () => {
+        try { hideUpdateBanner(false); } catch {}
+        try {
+          const vx = (typeof window !== 'undefined' && window.__visidocsverse) || {};
+          let guarded = false;
+          try { guarded = typeof vx.needsBackupGuard === 'function' ? !!vx.needsBackupGuard() : false; } catch { guarded = false; }
+          if (guarded && typeof vx.showCloseGuardPane === 'function') { vx.showCloseGuardPane(); return; }
+          if (typeof vx.exitAppNow === 'function') { vx.exitAppNow(); return; }
+        } catch {}
+        try { window.close(); } catch {}
+      };
+    }
     const rsb = document.getElementById('updateRestartBtn');
     // Retired since v55 (reloads wedge the profile — updates apply on the
     // next natural launch). The button stays hidden always; the click is a
