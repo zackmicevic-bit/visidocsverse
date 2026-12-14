@@ -13629,6 +13629,25 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
     } catch {}
   }
   try { reconcilePillDom(); } catch {}
+  // v76: belt-and-braces — if anything (late DOM settle, an old-shell quirk)
+  // drops ORGANIZE after this point, put it back. Re-pass post-settle and
+  // re-check inside the width observer; reconcile is idempotent so no-ops
+  // never loop (repairs capped at 5 per session).
+  let pillRepairs = 0;
+  const pillAudit = () => {
+    try {
+      if (!document.getElementById('organizeBtn')) {
+        if (pillRepairs >= 5) return false;
+        pillRepairs++;
+        reconcilePillDom();
+        try { syncOrganizeBtn(); } catch {}
+        try { syncHbTabs(); } catch {}
+        return !!document.getElementById('organizeBtn');
+      }
+    } catch {}
+    return true;
+  };
+  try { setTimeout(() => { try { pillAudit(); } catch {} }, 1500); } catch {}
   // bottom pill "Tips" toggle: collapses only the tip rows, buttons always stay
   const tipsBtn = $('#tipsBtn');
   if (tipsBtn) tipsBtn.onclick = () => {
@@ -13648,7 +13667,7 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
       let queued = false;
       new MutationObserver(() => {
         if (queued) return; queued = true;
-        requestAnimationFrame(() => { queued = false; try { syncHbTabs(); } catch {} });
+        requestAnimationFrame(() => { queued = false; try { pillAudit(); } catch {} try { syncHbTabs(); } catch {} });
       }).observe(hbRow, { childList: true, characterData: true, subtree: true });
     }
   } catch {}
@@ -14839,7 +14858,7 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
     if (!f) return;
     await absorbMasterIntoCanvas(f);
   };
-            window.__visidocsverse = { get uni() { return uni; }, get unis() { return unis; }, get thematicThemes() { return thematicThemes; }, ren, vault, rebuild, rebuildAllTabs, entangleSync, renderTabs, switchCanvas, closeCanvas, removeFromCanvas, deleteEverywhere, removeAllFromCanvas, removeIdsFromCanvas, removeUniverseFromCanvas, toggleAssoc: (...a) => vault.toggleAssoc(...a), confirmDlg, infoDlg, openPickModal, setLog, syncIntakeLog, dismissIntakeLog, saveIntakeReport, selFan, openSrcPop, closeSrcPop, srcSection, buildBackupObject, applyBackupObject, mergeBackupObject, looksLikeBackup, countBackupDocs, collectHandoffData, renderHandoffText, openHandoffModal, setNotes, renderNotesPane, restoreMasterFromFile, absorbMasterIntoCanvas, ingestFiles, getDropFiles, nativeFolderImport, readFileAsText, intakeAllowed, cleanName, deleteTag, deleteTagEverywhere, mergeTags, renameTag, renameTagConfirm, openTagRenameEditor, openTagPop, closeTagPop, openHowStart, closeHowStart, downloadUserManual, showCloseGuardPane, hideCloseGuardPane, needsBackupGuard, markBackupDirty, exitAppNow, showAssoc, hideAssoc, showAssocAll, clearAssoc, focusAssocDoc, toggleSnapCenter, get snapCenter() { return snapCenter; }, saveAllProjects, reconcilePillDom, lastLoadError: null, lastLoadInfo: null, get activeId() { return activeId; }, defocusSun, getNote, saveNote, deleteNote, getThematicWhole, wholeVisidocsverseDocs, get thematicWhole() { return thematicWhole; }, get wholeThemes() { return wholeThemes; }, get helpTexts() { return { ...helpTexts }; }, openHelpEditor, helpEditAllowed, DEFAULT_HELP, eula: { accepted: () => eulaAccepted(), show: () => showEulaModal() }, update: { version: APP_VERSION, gate: () => needsUpdateCheck(), check: (n) => checkForUpdates(n || toast), show: (info, n) => showUpdateBanner(info, n || toast), hide: (r) => hideUpdateBanner(r !== false), webVersion: WEB_VERSION, running: () => runningWebVersion(), backend: () => loaderBackend(), restart: () => { try { toast('Updates apply by themselves next time you open the app — nothing to press.'); } catch (e) {} } }, get lastSeed() { return lastSeedCount; }, license: { verify: (t) => verifyLicenseKey(t), gate: () => needsLicenseGate(), show: (note) => showLicenseModal(note), dodoStartup: () => verifyLicenseOnStartup(), dodoActivate: (k, n) => activateLicenseKey(k, n), dodoDeactivate: () => deactivateLicenseRemote(), trial: { status: () => trialStatus(), endDate: (s) => trialEndDate(s), days: TRIAL_DAYS, readonly: () => isTrialReadOnly(), paywall: () => openTrialPaywall(), subscribe: () => openSubscribePage(), expiredModal: (st) => showTrialExpiredModal(st) } } };
+            window.__visidocsverse = { get uni() { return uni; }, get unis() { return unis; }, get thematicThemes() { return thematicThemes; }, ren, vault, rebuild, rebuildAllTabs, entangleSync, renderTabs, switchCanvas, closeCanvas, removeFromCanvas, deleteEverywhere, removeAllFromCanvas, removeIdsFromCanvas, removeUniverseFromCanvas, toggleAssoc: (...a) => vault.toggleAssoc(...a), confirmDlg, infoDlg, openPickModal, setLog, syncIntakeLog, dismissIntakeLog, saveIntakeReport, selFan, openSrcPop, closeSrcPop, srcSection, buildBackupObject, applyBackupObject, mergeBackupObject, looksLikeBackup, countBackupDocs, collectHandoffData, renderHandoffText, openHandoffModal, setNotes, renderNotesPane, restoreMasterFromFile, absorbMasterIntoCanvas, ingestFiles, getDropFiles, nativeFolderImport, readFileAsText, intakeAllowed, cleanName, deleteTag, deleteTagEverywhere, mergeTags, renameTag, renameTagConfirm, openTagRenameEditor, openTagPop, closeTagPop, openHowStart, closeHowStart, downloadUserManual, showCloseGuardPane, hideCloseGuardPane, needsBackupGuard, markBackupDirty, exitAppNow, showAssoc, hideAssoc, showAssocAll, clearAssoc, focusAssocDoc, toggleSnapCenter, get snapCenter() { return snapCenter; }, saveAllProjects, reconcilePillDom, pillAudit, lastLoadError: null, lastLoadInfo: null, get activeId() { return activeId; }, defocusSun, getNote, saveNote, deleteNote, getThematicWhole, wholeVisidocsverseDocs, get thematicWhole() { return thematicWhole; }, get wholeThemes() { return wholeThemes; }, get helpTexts() { return { ...helpTexts }; }, openHelpEditor, helpEditAllowed, DEFAULT_HELP, eula: { accepted: () => eulaAccepted(), show: () => showEulaModal() }, update: { version: APP_VERSION, gate: () => needsUpdateCheck(), check: (n) => checkForUpdates(n || toast), show: (info, n) => showUpdateBanner(info, n || toast), hide: (r) => hideUpdateBanner(r !== false), webVersion: WEB_VERSION, running: () => runningWebVersion(), backend: () => loaderBackend(), restart: () => { try { toast('Updates apply by themselves next time you open the app — nothing to press.'); } catch (e) {} } }, get lastSeed() { return lastSeedCount; }, license: { verify: (t) => verifyLicenseKey(t), gate: () => needsLicenseGate(), show: (note) => showLicenseModal(note), dodoStartup: () => verifyLicenseOnStartup(), dodoActivate: (k, n) => activateLicenseKey(k, n), dodoDeactivate: () => deactivateLicenseRemote(), trial: { status: () => trialStatus(), endDate: (s) => trialEndDate(s), days: TRIAL_DAYS, readonly: () => isTrialReadOnly(), paywall: () => openTrialPaywall(), subscribe: () => openSubscribePage(), expiredModal: (st) => showTrialExpiredModal(st) } } };
     try { Object.assign(window.__visidocsverse, { docApaInfo, docApaText, docApaHtml, copyApaCite, apaSentenceCase, apaTitleCaseJournal, apaAuthorText, mediaKind, hydrateMedia, fileTypeKey, notesImageDrop, deleteNoteEntry, setNotes, closeNotesPane, renderNotesPane, openNotePop, closeNotePop, openNoteEditor, closeNoteEditor, resolveCiteMeta, origPut, origGet, get notesOpen() { return notesOpen; }, get notesDocId() { return notesDocId; }, get shownId() { return shownId; }, get paneId() { return paneId; } }); } catch {} // notes/APA handles for scripted checks
   try { Object.assign(window.__visidocsverse, { diskUsable, diskVaultDir, diskVaultLabel, diskPut, diskGetBlob, diskListKeys, migrateIdbOriginalsToDisk, origBlob, purgeImages }); } catch {} // disk-vault handles for scripted checks
   window.addEventListener('resize', () => ren.resize());

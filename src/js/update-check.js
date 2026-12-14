@@ -44,7 +44,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, runningWebVersion, stageBundleToDisk } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.75';
+export const APP_VERSION = '1.0.76';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -423,10 +423,12 @@ export function showUpdateCheckModal(kind, info, detail) {
   const b = document.getElementById('ucmBody');
   const dl = document.getElementById('ucmDownload');
   const rs = document.getElementById('ucmRestart');
+  const ca = document.getElementById('ucmCloseApp');
   let running = APP_VERSION;
   try { running = runningWebVersion(); } catch {}
   if (dl) dl.hidden = true;
   if (rs) rs.hidden = true;
+  if (ca) ca.hidden = true;
   if (kind === 'current') {
     if (t) t.textContent = '✓ You have the latest version';
     // v64: version + checked line only. No backend/hostname (v63), no
@@ -465,8 +467,13 @@ export function showUpdateCheckModal(kind, info, detail) {
     // stale version) or Restart (in-app reloads wedge the profile — updates
     // apply on the next natural launch). Installer updates (non-web feeds)
     // still offer Download.
+    // v76: web updates offer the same guarded "Close app" exit as the banner
+    // (the manual popup used to say "close the app and open it again" with
+    // no button that does it — only Close). Proxies the banner button so
+    // there is one exit path.
     if (dl && !info.isWebUpdate && info.downloadUrl) dl.hidden = false;
     if (rs) rs.hidden = true;
+    if (ca) ca.hidden = !(info.isWebUpdate && WEB_LOADER_ENABLED);
   } else if (kind === 'unavailable') {
     if (t) t.textContent = 'Update check unavailable';
     if (b) b.innerHTML = `<div>Software update only runs in the installed desktop app (running: ${esc(running)}).</div>`;
@@ -648,6 +655,24 @@ export function initUpdateChecker(notify, hooks) {
     if (urs && !urs.dataset.wired) {
       urs.dataset.wired = '1';
       urs.onclick = () => { try { const b = document.getElementById('updateRestartBtn'); if (b) b.click(); } catch {} };
+    }
+    // v76: manual "Close app" proxies the banner's button (same guarded exit,
+    // hides the modal too so no popup survives the guard pane).
+    const uca = document.getElementById('ucmCloseApp');
+    if (uca && !uca.dataset.wired) {
+      uca.dataset.wired = '1';
+      uca.onclick = () => {
+        try { hideUpdateCheckModal(); } catch {}
+        try { const b = document.getElementById('updateCloseAppBtn'); if (b && !b.hidden) { b.click(); return; } } catch {}
+        try {
+          const vx = (typeof window !== 'undefined' && window.__visidocsverse) || {};
+          let guarded = false;
+          try { guarded = typeof vx.needsBackupGuard === 'function' ? !!vx.needsBackupGuard() : false; } catch { guarded = false; }
+          if (guarded && typeof vx.showCloseGuardPane === 'function') { vx.showCloseGuardPane(); return; }
+          if (typeof vx.exitAppNow === 'function') { vx.exitAppNow(); return; }
+        } catch {}
+        try { window.close(); } catch {}
+      };
     }
   }
   if (!needsUpdateCheck()) return;
