@@ -44,7 +44,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, runningWebVersion, stageBundleToDisk } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.76';
+export const APP_VERSION = '1.0.77';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -243,8 +243,37 @@ function whatsNewHtml(info) {
   } catch { return ''; }
 }
 
-function placeUpdateBanner() {
-  const b = document.getElementById('updateBanner');
+// Field diagnostic (v77): the invisible-ORGANIZE reports persist on at least
+// one machine despite a preview-verified repair, so the manual result modal —
+// the one screen reachable once current — reports the pill's actual DOM state
+// and attempts the repair live. One screenshot of this popup then names the
+// cause (absent vs hidden vs unwired vs repaired).
+function pillDiagHtml() {
+  try {
+    const row = document.querySelector('#hintBar .hb-btns');
+    const btns = row ? [...row.querySelectorAll('button')] : [];
+    const org = document.getElementById('organizeBtn');
+    const fit = document.getElementById('fitBtn');
+    const state = !org ? 'absent from the page'
+      : (org.hidden ? 'in the page but hidden' : ((org.offsetParent === null) ? 'in the page but not shown' : 'present and shown'));
+    let fix = '';
+    if (!org || org.hidden || org.offsetParent === null) {
+      try {
+        const vx = (typeof window !== 'undefined' && window.__visidocsverse) || {};
+        if (typeof vx.pillAudit === 'function') vx.pillAudit();
+        else if (typeof vx.reconcilePillDom === 'function') vx.reconcilePillDom();
+      } catch {}
+      try {
+        const o2 = document.getElementById('organizeBtn');
+        fix = (o2 && !o2.hidden && o2.offsetParent !== null) ? ' — fixed just now' : ' — auto-fix did not take';
+      } catch { fix = ' — auto-fix did not take'; }
+    }
+    const wired = (fit && typeof fit.onclick === 'function') ? 'wired' : 'NOT wired';
+    return `<div class="ucm-ver">Pill check: ${btns.length} buttons · ORGANIZE ${state}${fix} · pill buttons ${wired}.</div>`;
+  } catch { return ''; }
+}
+
+function placeUpdateBanner() {  const b = document.getElementById('updateBanner');
   if (!b || b.hidden) return;
   try {
     const tab = document.getElementById('tabBar');
@@ -444,7 +473,7 @@ export function showUpdateCheckModal(kind, info, detail) {
       const latest = (info && (info.isWebUpdate ? (info.webVersion || info.latestVersion) : info.latestVersion)) || '';
       if (info && latest && cmpVer(running, latest) === 0) newBits = whatsNewHtml(info);
     } catch { newBits = ''; }
-    if (b) b.innerHTML = `<div>Visi|Docsverse ${esc(running)} is up to date — no update needed.</div><div class="ucm-ver">Checked just now.</div>${newBits}`;
+    if (b) b.innerHTML = `<div>Visi|Docsverse ${esc(running)} is up to date — no update needed.</div><div class="ucm-ver">Checked just now.</div>${newBits}${pillDiagHtml()}`;
   } else if (kind === 'available' && info) {
     const staged = !!(info && info._staged);
     if (t) t.textContent = `Version ${info.latestVersion} is ready`;
@@ -461,6 +490,7 @@ export function showUpdateCheckModal(kind, info, detail) {
       // what's new, same block as the auto banner (feed releaseNotes).
       const wn = whatsNewHtml(info);
       if (wn) bits.push(wn);
+      bits.push(pillDiagHtml());
       b.innerHTML = bits.join('');
     }
     // v56: web updates never offer Download (the pinned installer would be a
