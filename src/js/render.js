@@ -396,6 +396,25 @@ export class Renderer {
     // state each frame (falls back to the physical sun when nothing applies)
     const sel = (this.selId && u.byId.has(this.selId)) ? this.selId : null;
     const hs = (this.hotSet instanceof Set) ? this.hotSet : null; // Tags view: all tags grounding the shown doc
+    // selection fan: documents sharing a topic/ref tether with the clicked
+    // body light up alongside it, so a click reads as "this body + its
+    // connected documents" (the same connections the reader's SHARED GROUND
+    // lists). Tag-shared docs stay out — a popular tag would gild half the
+    // canvas; those already light up via tag-pill search. Click-only (no
+    // selection → no fan; the physical sun keeps its solo halo). Cached on
+    // (edges identity, sel) — rebuilt only when the selection or the web
+    // itself changes, never per frame.
+    if (u.edges !== this._fanEdges || sel !== this._fanSel) {
+      this._fanEdges = u.edges; this._fanSel = sel;
+      const fan = new Set();
+      if (sel && u.edges) for (const e of u.edges) {
+        if (e.kind !== 'topic' && e.kind !== 'ref') continue;
+        if (e.source === sel) fan.add(e.target);
+        else if (e.target === sel) fan.add(e.source);
+      }
+      this._fanSet = fan;
+    }
+    const fan = (this._fanSet instanceof Set && this._fanSet.size) ? this._fanSet : null;
     // neon tethers first (under the bodies)
     ctx.lineCap = 'round';
     const tc = rgbHex(this.tetherColor); // user-picked tint
@@ -469,7 +488,7 @@ export class Renderer {
     }
     for (const n of order) {
       const p = n._p;
-      const hot = (sel ? (n.id === sel) : !!n.isActive) || (hs && hs.has(n.id));
+      const hot = (sel ? (n.id === sel) : !!n.isActive) || (hs && hs.has(n.id)) || (fan && fan.has(n.id));
       if (p.x < -80 || p.y < -60 || p.x > W + 80 || p.y > H + 60) continue;
       const dim = match && !match.has(n.id);
       ctx.globalAlpha = dim ? 0.15 : 1;

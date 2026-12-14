@@ -593,6 +593,9 @@
   .bl-row { display:block; width:100%; text-align:left; background:rgba(95,157,255,.08); border:1px solid var(--line); color:var(--txt); border-radius:8px; padding:7px 10px; margin:5px 0; cursor:pointer; font-size:12.5px; }
   .bl-row:hover { background:rgba(95,157,255,.18); }
   .bl-row span { display:block; color:#8fd0a8; font-size:11px; margin-top:2px; }
+  .bl-row .fan-main-tag { display:inline-block; margin-top:4px; font-size:10px; letter-spacing:.12em; color:#ffc357; border:1px solid #ffc357; border-radius:6px; padding:1px 7px; }
+  body.light-panes .bl-row .fan-main-tag { color:#9a6200; border-color:#9a6200; }
+  .bl-row.fan-main { border-color:var(--sun); box-shadow:0 0 0 1px var(--sun), 0 0 14px rgba(255,206,107,.45); background:rgba(255,206,107,.12); }
   .bl-row .rest-dot { display:inline; color:#ffc357; }
   /* split inventory rows: document rows get an eye-preview + reserved-slot
      stack on the left, theme/tag rows a dot box (canvas) + title box (pane) */
@@ -2196,6 +2199,12 @@
   #devBox .cb-head { font-size:11px; letter-spacing:.12em; color:var(--acc); display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
   #devBox .cb-head span:last-child { color:var(--mut); letter-spacing:0; font-size:10.5px; }
   #devBox .rowbtns { margin-top:8px; }
+  #intakeLog:empty { display:none; }
+  #intakeLog .ilog-sum { overflow-wrap:anywhere; }
+  #intakeLog .ilog-actions { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; }
+  #intakeLog .ilog-btn { background:none; border:1px solid var(--line); color:var(--mut); border-radius:7px; padding:2px 8px; font-size:10.5px; cursor:pointer; line-height:1.6; }
+  #intakeLog .ilog-btn:hover { color:var(--txt); border-color:var(--acc); }
+  #intakeLog .ilog-list { max-height:120px; overflow:auto; margin-top:6px; padding:6px 8px; border:1px solid var(--line); border-radius:7px; font-size:10.5px; line-height:1.6; overflow-wrap:anywhere; white-space:pre-wrap; }
   #devBox[hidden] { display:none; }
   #devBox .cb-head { font-size:11px; letter-spacing:.12em; color:var(--acc); display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
   #devBox .cb-head button { background:none; border:0; color:var(--mut); text-decoration:underline; cursor:pointer; font-size:10.5px; padding:0; }

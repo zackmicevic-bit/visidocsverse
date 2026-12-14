@@ -311,6 +311,9 @@ Artifacts land in `src-tauri/target/<triple>/release/bundle/{dmg,nsis,msi}/`.
 
 ## 12. Release day checklist (OTA web release — installers are rare)
 
+  Canonical recipe with exact commands: `src/BUILD-RELEASE.md` (it wins if
+  notes disagree). Summary:
+
   Web releases ship as one self-contained `bundle-<VER>.html` (app code + DOM
   + CSS; engines/media stay shell-pinned). Shells (Tauri/Neutralino/Inno)
   rebuild only for native/vendor changes.

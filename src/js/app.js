@@ -556,9 +556,19 @@ vault.load();
 function setLog(msg) {
   try {
     const el = document.querySelector('#intakeLog');
-    if (el) el.textContent = msg || '';
-    if (msg) localStorage.setItem('visidocsverse.lastMsg', msg);
-    try { const t = vault.tab(); if (t && msg) t.lastMsg = String(msg).slice(0, 500); } catch {} // the log line belongs to the tab that produced it — never shared
+    if (!el) return;
+    // every log line is dismissible — clearing it restores the pane to its
+    // pre-import state. Intake batches additionally pass a report (full
+    // skipped/dupe list) which stays collapsed by default so a 33-file list
+    // never pushes the pane down; the list lives behind Show + a .txt export.
+    renderIntakeLog(msg || '', null);
+    try {
+      const t = vault.tab();
+      if (t) {
+        if (msg) { t.lastMsg = String(msg).slice(0, 500); try { localStorage.setItem('visidocsverse.lastMsg', String(msg).slice(0, 2000)); } catch {} }
+        else { t.lastMsg = ''; t._intakeReport = null; try { localStorage.removeItem('visidocsverse.lastMsg'); } catch {} }
+      } else if (!msg) { try { localStorage.removeItem('visidocsverse.lastMsg'); } catch {} }
+    } catch {}
   } catch {}
 }
 // per-tab log line: switching canvases must never show another verse's message
@@ -567,8 +577,86 @@ function syncIntakeLog() {
     const el = document.querySelector('#intakeLog');
     if (!el) return;
     const t = vault.tab();
-    el.textContent = (t && t.lastMsg) || '';
+    const rep = t && t._intakeReport ? t._intakeReport : null;
+    // in-memory report (never persisted to the vault file) re-renders with
+    // its buttons; a reloaded tab falls back to the plain summary line.
+    if (rep && rep.summary && (t.lastMsg || '') === rep.summary.slice(0, 500)) renderIntakeLog(rep.summary, rep);
+    else renderIntakeLog((t && t.lastMsg) || '', null);
   } catch {}
+}
+// intake log renderer: short summary line + action row; the long file list
+// stays hidden until Show is pressed. `rep` is null for plain messages.
+// rep = { summary, report, listText, listCount }
+function renderIntakeLog(summary, rep) {
+  const el = document.querySelector('#intakeLog');
+  if (!el) return;
+  el.innerHTML = '';
+  if (!summary) return; // dismissed / empty — pane restored, nothing rendered
+  const sum = document.createElement('div');
+  sum.className = 'ilog-sum';
+  sum.textContent = summary;
+  el.appendChild(sum);
+  const row = document.createElement('div');
+  row.className = 'ilog-actions';
+  const mkBtn = (label, title) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'ilog-btn'; b.textContent = label; b.title = title || label;
+    return b;
+  };
+  if (rep && rep.listCount > 0) {
+    const show = mkBtn('Show list (' + rep.listCount + ')', 'Show the skipped / duplicate file list inside this pane');
+    const list = document.createElement('div');
+    list.className = 'ilog-list'; list.hidden = true; list.textContent = rep.listText || '';
+    show.onclick = () => {
+      list.hidden = !list.hidden;
+      show.textContent = (list.hidden ? 'Show list (' + rep.listCount + ')' : 'Hide list');
+    };
+    row.appendChild(show);
+    const save = mkBtn('Save list (.txt)', 'Download the full intake report as a .txt file');
+    save.onclick = () => saveIntakeReport();
+    row.appendChild(save);
+    el.appendChild(row);
+    el.appendChild(list);
+    const drow = document.createElement('div');
+    drow.className = 'ilog-actions';
+    const dis = mkBtn('Dismiss', 'Clear this message and restore the pane');
+    dis.onclick = () => dismissIntakeLog();
+    drow.appendChild(dis);
+    el.appendChild(drow);
+  } else {
+    const dis = mkBtn('Dismiss', 'Clear this message and restore the pane');
+    dis.onclick = () => dismissIntakeLog();
+    row.appendChild(dis);
+    el.appendChild(row);
+  }
+}
+// clears the intake log line and restores the pane (per-tab + global state)
+function dismissIntakeLog() {
+  try {
+    const el = document.querySelector('#intakeLog');
+    if (el) el.innerHTML = '';
+    try { const t = vault.tab(); if (t) { t.lastMsg = ''; t._intakeReport = null; } } catch {}
+    try { window.__visidocsverse.lastIntakeReport = null; } catch {}
+    try { localStorage.removeItem('visidocsverse.lastMsg'); } catch {}
+  } catch {}
+}
+// downloads the full intake report (summary + every skipped/dupe/error name)
+// as a plain-text file, built locally — nothing is uploaded anywhere.
+function saveIntakeReport() {
+  try {
+    const txt = (window.__visidocsverse && window.__visidocsverse.lastIntakeReport) || '';
+    if (!txt) { toast('Nothing to export — import a batch first'); return; }
+    const d = new Date();
+    const pad = (x) => String(x).padStart(2, '0');
+    const fname = 'visidocsverse-intake-report-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.txt';
+    const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = fname;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(a.href); } catch {} }, 5000);
+    toast('Intake report saved — ' + fname);
+  } catch (e) { toast('Export failed — ' + ((e && e.message) || e), 5000); }
 }
 // constellation picker: checkbox list with the shared-vocabulary receipts per body,
 // so nothing travels that the user didn't approve. Resolves chosen ids or null.
@@ -958,6 +1046,7 @@ const ROT_BASE = 0.00045;
 const SPEED_MIN = 0.02, SPEED_MAX = 5;
 let rotOn = true;
 let autoDist = false; // auto-distribute: pin bodies in a fit-to-canvas orb (orbital motion overridden until toggled off)
+let organizeMode = false; // organize: pin every body in a fit-to-canvas grid (orbital motion overridden until toggled off; mutually exclusive with autoDist)
 let fitActive = false, fitSnapshot = null; // Fit toggle: pre-fit camera + orb boosts, restored when toggled off (session-only)
 let panHeld = false; // hand-pan ownership (session-only, never persisted): a hand drag owns the pan, so the screen-center gravity stands down; only an explicit re-seat (double-click, Fit-on, fresh canvas/rebuild) hands it back
 let simpleOrb = false; // plain-body mode: flat white discs + thin black outline, no photo/glow overlays
@@ -1138,6 +1227,7 @@ try {
   const ui = JSON.parse(localStorage.getItem('visidocsverse.ui') || '{}');
   if (typeof ui.rotOn === 'boolean') rotOn = ui.rotOn;
   if (ui.autoDist === true) autoDist = true;
+  if (ui.organizeMode === true) { organizeMode = true; autoDist = false; } // one pinned layout at a time
   if (ui.simpleOrb === true) simpleOrb = true;
   if (ui.simpleOrb2 === true) simpleOrb2 = true;
   if (ui.triOrb === true) triOrb = true;
@@ -1235,7 +1325,7 @@ try {
   if (stored >= 0 && stored <= SPEED_MAX) rotMul = stored;
 } catch { /* fresh prefs */ }
 function saveUi() {
-  try { localStorage.setItem('visidocsverse.ui', JSON.stringify({ rotOn, rotMul, speedMul: rotMul, autoDist, simpleOrb, simpleOrb2, triOrb, docIcon, vividUniverse, miniX, miniY, miniW, miniH, miniFolded, tvpX, tvpY, tvpW, tvpH, tabX, tabY, hintX, hintY, pillsCentered, vw: window.innerWidth, vh: window.innerHeight, pillMinW, clusterW, glossX, glossY, glossW, glossH, glossOpen, glossDockV1: true, ovAlpha, ovLast, lbScale, lbLast, sizeScale, sizeLast, spinOn, spinSpeed, compressScale, compressLast, bgShade, bgShadePreLux, glow: glowScale, glowLast, tether: tetherScale, tetherLast, tetherColor, tetherDotted, tetherSparse, tetherDashed, backdrop, backdropAlpha, backdropLast, paneAlpha, paneLast, glazeLeft, glazeDoc, glazeCloud, glazeMini, glazeGloss, glazeTabBar, glazeHintBar, luxLeft, luxDoc, luxTab, luxHint, luxMini, leftCollapsed, docCollapsed, docWidth, docHeight, hoverPrev, hideUngr, snapCenter, statsCollapsed, pillCollapsed, tipsCollapsed, pinnedTerms, lensThematic, lensTags, skipTagConfirms, viewNotesAll, viewNotesSun, notesOpen, notesAuto, notesW, carZoom })); } catch { /* private mode */ }
+  try { localStorage.setItem('visidocsverse.ui', JSON.stringify({ rotOn, rotMul, speedMul: rotMul, autoDist, organizeMode, simpleOrb, simpleOrb2, triOrb, docIcon, vividUniverse, miniX, miniY, miniW, miniH, miniFolded, tvpX, tvpY, tvpW, tvpH, tabX, tabY, hintX, hintY, pillsCentered, vw: window.innerWidth, vh: window.innerHeight, pillMinW, clusterW, glossX, glossY, glossW, glossH, glossOpen, glossDockV1: true, ovAlpha, ovLast, lbScale, lbLast, sizeScale, sizeLast, spinOn, spinSpeed, compressScale, compressLast, bgShade, bgShadePreLux, glow: glowScale, glowLast, tether: tetherScale, tetherLast, tetherColor, tetherDotted, tetherSparse, tetherDashed, backdrop, backdropAlpha, backdropLast, paneAlpha, paneLast, glazeLeft, glazeDoc, glazeCloud, glazeMini, glazeGloss, glazeTabBar, glazeHintBar, luxLeft, luxDoc, luxTab, luxHint, luxMini, leftCollapsed, docCollapsed, docWidth, docHeight, hoverPrev, hideUngr, snapCenter, statsCollapsed, pillCollapsed, tipsCollapsed, pinnedTerms, lensThematic, lensTags, skipTagConfirms, viewNotesAll, viewNotesSun, notesOpen, notesAuto, notesW, carZoom })); } catch { /* private mode */ }
 }
 // bottom hint pill: flip to a light pill on a white canvas, dark pill on black
 function syncHintContrast() {
@@ -2477,6 +2567,15 @@ function syncAutoBtn() {  const b = $('#autoBtn');
     ? 'Auto-distribute is ON — drag rotates, alt-drag a body to place it, click to restore orbital dynamics'
     : 'Auto-distribute: pin bodies in a fit-to-canvas orb (orbital motion overridden while on). Alt-drag moves a body in any mode — the drop pins it in place, alt-click releases it';
   syncMiniMap(); // the verse map only exists in Distribute mode
+}
+function syncOrganizeBtn() {
+  const b = $('#organizeBtn');
+  if (!b) return;
+  b.classList.toggle('on', organizeMode);
+  setPillGlyph('#organizeBtn', organizeMode);
+  b.title = organizeMode
+    ? 'Organize is ON — every body pinned in a grid, click to restore orbital dynamics'
+    : 'Organize: pin every body in a tidy grid that fits the screen (orbital motion overridden while on)';
 }
 // ---------- verse minimap: live top-down dot map for Distribute mode ----------
 // Distribute fills the screen with a close orb, so the whole verse disappears;
@@ -3918,6 +4017,41 @@ function layoutOrb(u) {
     if (!t) continue;
     n.x += (t[0] - n.x) * k; n.y += (t[1] - n.y) * k; n.z += (t[2] - n.z) * k;
   }
+}
+// organize mode: pin every body in a density-tiered grid that fits the
+// canvas — the explode-particles grid math (columns from the canvas aspect,
+// short last row centered), ported to world units. Eased per-frame like the
+// orb; velocities are zeroed while pinned, so unpinning resumes orbital
+// dynamics calmly from the grid. Mutually exclusive with distribute.
+function layoutOrganize(u) {
+  if (!u || !u.nodes || !u.nodes.length) return;
+  const r = document.getElementById('uniCv').getBoundingClientRect();
+  const W = Math.max(50, r.width), H = Math.max(50, (r.height || 400));
+  const s = (ren.project(ren.cam.tx || 0, ren.cam.ty || 0, ren.cam.tz || 0).s || 1);
+  const R = Math.min(W, H) * 0.42 / Math.max(0.05, s);
+  const aspect = Math.min(2.2, Math.max(1, W / Math.max(1, H)));
+  const RX = R * aspect, RY = R;
+  const order = u.nodes.slice().sort((a, b) => (b.mass || 0) - (a.mass || 0));
+  const n = order.length;
+  const cols = Math.max(1, Math.ceil(Math.sqrt(n * aspect)));
+  const rows = Math.max(1, Math.ceil(n / cols));
+  let maxR = 6;
+  for (const nd of order) maxR = Math.max(maxR, nd.radius || 6);
+  const need = maxR * 2 * 1.35; // diameter + breathing room (the engine's repulsion gap, in world units)
+  const stepX = cols > 1 ? Math.min(need, (2 * RX * 0.94) / (cols - 1)) : 0;
+  const stepY = rows > 1 ? Math.min(need, (2 * RY * 0.90) / (rows - 1)) : 0;
+  const k = 0.16; // ease per frame
+  order.forEach((nd, idx) => {
+    const row = Math.floor(idx / cols), col = idx % cols;
+    const inRow = row === rows - 1 ? n - row * cols : cols;
+    const tx = inRow === 1 ? 0 : -((inRow - 1) * stepX) / 2 + col * stepX;
+    const ty = rows === 1 ? 0 : ((rows - 1) * stepY) / 2 - row * stepY;
+    nd.vx = nd.vy = nd.vz = 0;
+    if (nd._held) return; // mid-drag the pointer owns this body
+    let t = [tx, ty, 0];
+    if (typeof nd._ox === 'number' && typeof nd._oy === 'number' && typeof nd._oz === 'number') t = [nd._ox, nd._oy, nd._oz];
+    nd.x += (t[0] - nd.x) * k; nd.y += (t[1] - nd.y) * k; nd.z += (t[2] - nd.z) * k;
+  });
 }
 // distribute-mode dragging: move a screen delta into the camera's world plane
 // at the grabbed body's depth (inverse of Renderer.project). Deltas are
@@ -6029,11 +6163,11 @@ const MANUAL_PDF_NAME = 'VisiDocsverse-User-Manual.pdf';
 // Exact byte size of the shipped PDF. Injected by pack-repo-zip at pack time
 // (stays 0 in the workspace, so a stale constant can never false-alarm here);
 // the installed app refuses to save a short/truncated fetch as a "damaged" PDF.
-const MANUAL_PDF_BYTES = 6367472;
+const MANUAL_PDF_BYTES = 6733073;
 // Packer-injected SHA-256 (hex) of the shipped PDF; empty in the workspace, so
 // the content check only runs in packed builds. Lets the installed app prove
 // the written bytes are identical, not just the same length.
-const MANUAL_PDF_SHA256 = '97fbe8852e4f404fb832674fad4c5c969f49b25b8ae4f689e24c3597b43ee4a9';
+const MANUAL_PDF_SHA256 = '662f67650f356fee20b0bb6c2bb226e38a9c945c2f626681ceefb4e2926314af';
 // Prefetched bytes: fetched once per pane-open via fetch (the channel that
 // resolves live workspace files), zipped with the vendored fflate, so the
 // click-time download below needs no server round-trip and can stay inside
@@ -6381,8 +6515,37 @@ function goldIds() {
     const sun = (uni && uni.sunId && uni.byId && uni.byId.has(uni.sunId)) ? uni.sunId : null;
     if (sun) s.add(sun);
     for (const id of intakeHiIds) s.add(id); // lens arrivals stay lit where they situated
+    try { const sf = selFan(); if (sf) for (const o of sf.fan) s.add(o.id); } catch {} // canvas fan: connected rows glow with their bodies
   } catch {}
   return s;
+}
+// selection fan for the reader inventory: the focused body (canvas locate or
+// active selection) + its topic/ref-connected docs on this canvas, capped at
+// 12 like SHARED GROUND and the canvas fan. Returns {main, fan} of vault docs,
+// or null when nothing focused / lens views / no connections. Derived purely
+// from live selection state, so it appears and clears with the highlight.
+function selFan() {
+  try {
+    if (typeof lensThematic !== 'undefined' && (lensThematic || lensTags)) return null;
+    const focus = (typeof canvasHiId !== 'undefined' && canvasHiId) || (typeof activeId !== 'undefined' && activeId) || null;
+    if (!focus) return null;
+    const t = vault.tab(); const docs = (t && t.docs) || [];
+    const main = docs.find(d => d.id === focus);
+    if (!main) return null; // focus isn't a body on this canvas — plain list
+    const edges = (edgeInfo && edgeInfo.length) ? edgeInfo : ((uni && Array.isArray(uni.edges)) ? uni.edges : []);
+    const fan = []; const seen = new Set([main.id]);
+    for (const e of edges) {
+      if (!e || (e.kind !== 'topic' && e.kind !== 'ref')) continue;
+      const oid = e.source === main.id ? e.target : (e.target === main.id ? e.source : null);
+      if (!oid || seen.has(oid)) continue;
+      seen.add(oid);
+      const o = docs.find(d => d.id === oid);
+      if (o) fan.push(o);
+      if (fan.length >= 12) break;
+    }
+    if (!fan.length) return null; // lone body — the normal list + gold row suffice
+    return { main, fan };
+  } catch { return null; }
 }
 // repaint the reader inventory gold from the live selection state. Every
 // render ends here (via syncDocActionButtons) so rebuilt rows re-light;
@@ -8153,16 +8316,30 @@ function renderGeneral() {
       $('#docTags').innerHTML = '';
       $('#docBody').innerHTML = `<span class="ovNote">${ovBlurb('ovMain')}</span>`;
       const sorted = [...docs].sort((a, b) => (b.words || 0) - (a.words || 0));
-      const big = sorted.slice(0, 6);
-      const rest = showAllBodies ? sorted.slice(6) : [];
+      // selection fan pin: the clicked body + its connected docs ride at the
+      // top of the inventory, so the reader mirrors the canvas highlight.
+      // Pinned rows leave the list below (no duplicates); the heads + THIS
+      // BODY chip demarcate which row was clicked.
+      const sf = selFan();
+      const pinIds = sf ? new Set([sf.main.id, ...sf.fan.map(o => o.id)]) : null;
+      const listed = pinIds ? sorted.filter(o => !pinIds.has(o.id)) : sorted;
+      const big = listed.slice(0, 6);
+      const rest = showAllBodies ? listed.slice(6) : [];
       // backlink counts for this canvas, computed once: docs linking here by title
       const backCount = canvasBackCount(docs);
       const rowSub = (o) => docRowSub(o, backCount);
-      $('#docLinks').innerHTML = `<div class="bl-head">LARGEST BODIES — ${big.length}` +
-        (docs.length > 6 ? ` <button class="viewall" data-viewall="1" title="${showAllBodies ? 'Collapse back to the 6 largest' : `Also list the other ${docs.length - 6}`}">${showAllBodies ? 'Show fewer' : 'View all bodies'}</button>` : '') +
-        `</div>` +
-        big.map(o => blRow(o.id, '◉', `${esc(vault.titleOf(o))}<span>${rowSub(o)}</span>`, '', vault.titleOf(o), o.id)).join('') +
-        rest.map(o => blRow(o.id, '<span class="rest-dot">●</span>', `${esc(vault.titleOf(o))}<span>${rowSub(o)}</span>`, 'rest-row', vault.titleOf(o), o.id)).join('');
+      const pinHtml = sf
+        ? `<div class="bl-head">SELECTED BODY</div>` +
+          blRow(sf.main.id, '◉', `${esc(vault.titleOf(sf.main))}<span>${rowSub(sf.main)}</span><span class="fan-main-tag">◉ THIS BODY</span>`, 'fan-main', vault.titleOf(sf.main), sf.main.id) +
+          `<div class="bl-head">CONNECTED — ${sf.fan.length}</div>` +
+          sf.fan.map(o => blRow(o.id, '◉', `${esc(vault.titleOf(o))}<span>${rowSub(o)}</span>`, 'fan-conn', vault.titleOf(o), o.id)).join('')
+        : '';
+      const listedTotal = listed.length;
+      $('#docLinks').innerHTML = pinHtml + `<div class="bl-head">LARGEST BODIES — ${big.length}` +
+        (listedTotal > 6 ? ` <button class="viewall" data-viewall="1" title="${showAllBodies ? 'Collapse back to the 6 largest' : `Also list the other ${listedTotal - 6}`}">${showAllBodies ? 'Show fewer' : 'View all bodies'}</button>` : '') +
+         `</div>` +
+         big.map(o => blRow(o.id, '◉', `${esc(vault.titleOf(o))}<span>${rowSub(o)}</span>`, '', vault.titleOf(o), o.id)).join('') +
+         rest.map(o => blRow(o.id, '<span class="rest-dot">●</span>', `${esc(vault.titleOf(o))}<span>${rowSub(o)}</span>`, 'rest-row', vault.titleOf(o), o.id)).join('');
     }
   }
   try { syncDocActionButtons(); } catch {} // overview: action buttons hide off-doc; the find bar stays
@@ -9163,6 +9340,7 @@ async function mediaDocText(f, nm, kind) {
 // localStorage quota so full texts still restore after reload.
 const IMG_MAX_DOCX = 40, IMG_MAX_PPTX = 40, IMG_MAX_XLSX = 40, IMG_MAX_PDF_PAGES = 500;
 const INTAKE_TEXT_MAX = 2000000; // chars of extracted text kept per file (~3000 book pages)
+const INTAKE_FILE_MAX = 1000; // files taken per intake batch: folder gather, drop walk and ingest all stop here (truncation is reported in the toast, never silent)
 const ORIG_IDB_MAX = 100 * 1048576; // browser-sidecar cap for original bytes (100MB): bigger files still import whole, their bytes ride the desktop disk vault instead (no cap there)
 const IMG_MAX_DIM = 1200; // stored pictures shrink to fit inside this (px)
 // ---------- original-page capture (side-channel for the intake below) ----------
@@ -9717,7 +9895,8 @@ async function ingestFiles(files, ctx) {
   const seen = new Set(vault.docs.map(d => d.text.replace(/\s+/g, ' ').trim()));
   const intakeRec = { at: new Date().toISOString(), total: arr.length, allowed: list.length, skipped: skipped.length, files: [] };
   try { window.__visidocsverse.lastIntake = intakeRec; } catch {}
-  const upBatch = list.slice(0, 60);
+  const upBatch = list.slice(0, INTAKE_FILE_MAX);
+  const droppedBeyondCap = Math.max(0, list.length - upBatch.length); // reported in the final toast, never silent
   const upTok = showUploadProg(upBatch.length, 'Starting…');
   let upCancelled = false; // Stop button was pressed mid-batch
   try {
@@ -9900,14 +10079,52 @@ async function ingestFiles(files, ctx) {
   const dupeNote = dupes ? ' \u00B7 ' + dupes + ' duplicate' + (dupes === 1 ? '' : 's') + ' already here' : '';
   const skipNote = skipped.length ? ' \u00B7 ' + skipped.length + ' skipped (not a document)' : '';
   const capNote = cappedTotal ? ' · ' + cappedTotal + ' file' + (cappedTotal === 1 ? '' : 's') + ' capped at the full-text limit' : '';
+  const batchNote = droppedBeyondCap > 0 ? ' · first ' + upBatch.length + ' of ' + list.length + ' files imported — bring the rest in a second batch' : '';
   const finalMsg = upCancelled
-    ? (n ? ((n === 1 ? 'Upload stopped — 1 document captured' : 'Upload stopped — ' + n + ' documents captured') + ' before stop' + dupeNote + skipNote) : 'Upload stopped — nothing new was imported')
-    : n ? ((n === 1 ? '1 document captured' : n + ' documents captured') + dupeNote + skipNote + capNote)
-    : (dupes ? 'Nothing new \u2014 ' + dupes + ' duplicate' + (dupes === 1 ? '' : 's') + ' already in the universe' : (errs.length ? 'Nothing imported \u2014 ' + errs[0] : 'Nothing imported'));
+    ? (n ? ((n === 1 ? 'Upload stopped — 1 document captured' : 'Upload stopped — ' + n + ' documents captured') + ' before stop' + dupeNote + skipNote + batchNote) : 'Upload stopped — nothing new was imported')
+    : n ? ((n === 1 ? '1 document captured' : n + ' documents captured') + dupeNote + skipNote + capNote + batchNote)
+    : (dupes ? 'Nothing new \u2014 ' + dupes + ' duplicate' + (dupes === 1 ? '' : 's') + ' already in the universe' + batchNote : (errs.length ? 'Nothing imported \u2014 ' + errs[0] : 'Nothing imported') + batchNote);
+  try { intakeRec.skippedNames = skipped.map(f => '"' + cleanName(f) + '" ' + extOf(cleanName(f))); } catch {}
+  const dupeNames = intakeRec.files.filter(r => r && r.status === 'duplicate').map(r => r.name);
+  const skippedItems = skipped.map(f => '"' + cleanName(f) + '" ' + extOf(cleanName(f)));
+  // the pane keeps the SHORT summary only; the full list lives collapsed
+  // behind Show + travels in the .txt export (never pasted into the pane).
+  let listText = '';
+  if (skippedItems.length) listText += 'Skipped as non-documents (' + skippedItems.length + '): ' + skippedItems.join(' · ');
+  if (dupeNames.length) listText += (listText ? '\n' : '') + 'Already in the universe (' + dupeNames.length + '): ' + dupeNames.map(s => '"' + s + '"').join(' · ');
+  if (errs.length) listText += (listText ? '\n' : '') + 'Errors (' + errs.length + '): ' + errs.slice(0, 20).join(' · ');
+  const L = [];
+  L.push('VisiDocsverse intake report — ' + new Date().toLocaleString());
+  L.push(finalMsg);
+  L.push('Captured: ' + n + ' · duplicates: ' + dupes + ' · skipped: ' + skipped.length + ' · errors: ' + errs.length + (cappedTotal ? ' · capped: ' + cappedTotal : '') + (droppedBeyondCap > 0 ? ' · beyond batch cap: ' + droppedBeyondCap : ''));
+  L.push('');
+  L.push(skippedItems.length ? ('SKIPPED AS NON-DOCUMENTS (' + skippedItems.length + '):\n' + skippedItems.map(s => '- ' + s).join('\n')) : 'SKIPPED AS NON-DOCUMENTS (0)');
+  L.push('');
+  L.push(dupeNames.length ? ('ALREADY IN THE UNIVERSE (' + dupeNames.length + '):\n' + dupeNames.map(s => '- "' + s + '"').join('\n')) : 'ALREADY IN THE UNIVERSE (0)');
+  if (errs.length) { L.push(''); L.push('ERRORS (' + errs.length + '):\n' + errs.map(s => '- ' + s).join('\n')); }
+  L.push('');
+  L.push('Accepted types: ' + INTAKE_LABEL);
+  L.push('Tip: archives (.zip/.rar/.7z) and iWork/OpenDocument files must be unzipped or exported first (.docx/.pdf/.md).');
+  const reportText = L.join('\n');
+  try { intakeRec.dupeNames = dupeNames.slice(); intakeRec.report = reportText; } catch {}
+  try { window.__visidocsverse.lastIntakeReport = reportText; } catch {}
   intakeRec.toast = finalMsg; intakeRec.imported = n; intakeRec.errors = errs.slice(0, 5); intakeRec.images = imgTotal; intakeRec.ocr = ocrTotal;
   intakeRec.cancelled = !!upCancelled;
   try { purgeImages(); } catch { /* orphan bytes sweep runs on its own */ }
-  setLog(finalMsg);
+  try {
+    const rep = (skippedItems.length || dupeNames.length || errs.length)
+      ? { summary: finalMsg, report: reportText, listText, listCount: skippedItems.length + dupeNames.length }
+      : null;
+    renderIntakeLog(finalMsg, rep);
+    try {
+      const t = vault.tab();
+      if (t) {
+        t.lastMsg = String(finalMsg).slice(0, 500);
+        if (rep) t._intakeReport = rep; else t._intakeReport = null;
+        try { localStorage.setItem('visidocsverse.lastMsg', String(finalMsg).slice(0, 2000)); } catch {}
+      }
+    } catch {}
+  } catch { setLog(finalMsg); }
   if (n) toast(finalMsg);
   else toast(finalMsg, errs.length || dupes ? 8000 : 2400);
   try {
@@ -9933,20 +10150,24 @@ async function ingestFiles(files, ctx) {
 
 async function collectDirRecursive(dir, out, skipped, depth) {
   depth = depth || 0;
-  if (depth > 4 || out.length >= 60) return;
+  if (out.length >= INTAKE_FILE_MAX) { out.truncated = true; return; }
+  if (depth > 8) { // too deep to scan: flag it (reported, never silent) instead of vanishing files
+    try { for await (const entry of dir.values()) { out.truncated = true; break; } } catch {}
+    return;
+  }
   for await (const entry of dir.values()) {
-    if (out.length >= 60) break;
+    if (out.length >= INTAKE_FILE_MAX) { out.truncated = true; break; }
     if (uploadCancelRequested) break; // Stop button: abort folder gathering
     try {
       if (entry.kind === 'file') {
         let f = null;
-        try { f = await entry.getFile(); } catch { continue; }
+        try { f = await entry.getFile(); } catch { skipped.push((entry && entry.name) || '(unreadable file)'); continue; }
         if (intakeAllowed(f)) out.push(f);
         else skipped.push(entry.name || cleanName(f));
       } else if (entry.kind === 'directory') {
         await collectDirRecursive(entry, out, skipped, depth + 1);
       }
-    } catch { /* keep scanning the rest */ }
+    } catch { if (entry && entry.kind === 'file') { try { skipped.push(entry.name || '(unreadable file)'); } catch {} } /* keep scanning the rest */ }
   }
 }
 
@@ -9975,7 +10196,7 @@ async function getDropFiles(dt) {
           reader.readEntries(async (batch) => {
             if (!batch.length) return resolve();
             for (const b of batch) await walkEntry(b);
-            if (out.length >= 60) return resolve();
+            if (out.length >= INTAKE_FILE_MAX) { out.truncated = true; return resolve(); }
             readAll();
           }, () => resolve());
         };
@@ -9991,7 +10212,7 @@ async function getDropFiles(dt) {
   let desktopFirst = false;
   try { desktopFirst = isDesktopShell(); } catch {}
   for (const it of items) {
-    if (out.length >= 60) break;
+    if (out.length >= INTAKE_FILE_MAX) { out.truncated = true; break; }
     try {
       if (desktopFirst) {
         const fnD = it.webkitGetAsEntry || it.getAsEntry;
@@ -10053,12 +10274,14 @@ async function nativeFolderImport() {
   try {
     const joinP = (base, leaf) => String(base).replace(/[\\/]+$/, '') + '/' + String(leaf);
     const found = [];
+    let gatherTruncated = false; // folder holds more than INTAKE_FILE_MAX: reported after ingest, never silent
     const walk = async (dir, depth) => {
-      if (depth > 4 || found.length >= 60) return;
+      if (found.length >= INTAKE_FILE_MAX) { gatherTruncated = true; return; }
       let entries = null;
       try { entries = await Neutralino.filesystem.readDirectory(dir); } catch { return; }
+      if (depth > 8) { if ((entries || []).length) gatherTruncated = true; return; } // too deep: flagged, never silent
       for (const e of (entries || [])) {
-        if (found.length >= 60) break;
+        if (found.length >= INTAKE_FILE_MAX) { gatherTruncated = true; break; }
         if (uploadCancelRequested) break; // Stop button: abort folder gathering
         const nm = e && e.entry != null ? String(e.entry) : '';
         if (!nm) continue;
@@ -10072,7 +10295,7 @@ async function nativeFolderImport() {
     if (isUploadCancelled(gTok)) { showUploadStopped('Upload stopped — no files imported'); setLog('Upload stopped — no files imported'); toast('Upload stopped — no files imported'); return true; }
     if (!found.length) { hideUploadProg(gTok); toast('No documents in that folder (subfolders included) — looking for ' + INTAKE_LABEL, 5000); return true; }
     const files = [], skipped = [];
-    for (let i = 0; i < found.length && files.length < 60; i++) {
+    for (let i = 0; i < found.length && files.length < INTAKE_FILE_MAX; i++) {
       if (isUploadCancelled(gTok)) { showUploadStopped('Upload stopped — no files imported'); setLog('Upload stopped — no files imported'); toast('Upload stopped — no files imported'); return true; }
       const p = found[i];
       updateUploadProg(gTok, i + 1, found.length, p.name);
@@ -10091,6 +10314,7 @@ async function nativeFolderImport() {
       return true;
     }
     await ingestFiles(files, { where: 'folder-picker' });
+    if (gatherTruncated) toast('That folder holds more than ' + INTAKE_FILE_MAX + ' documents — the first ' + INTAKE_FILE_MAX + ' came in; split the rest into another folder and import that too', 9000);
     return true;
   } catch (e) {
     try { hideUploadProg(gTok); } catch {}
@@ -10139,6 +10363,7 @@ async function pickFolder() {
     }
     hideUploadProg(gTok); // gathering done — ingestFiles raises its own tracker next
     await ingestFiles(files);
+    if (files.truncated) toast('That folder holds more than ' + INTAKE_FILE_MAX + ' documents — the first ' + INTAKE_FILE_MAX + ' came in; split the rest into another folder and import that too', 9000);
   } catch (e) {
     if (e?.name === 'AbortError') { setLog('Folder selection cancelled — no files chosen'); return; }
     // Real picker missing/blocked -> legacy folder input (also gives its own waiting state)
@@ -10167,7 +10392,7 @@ function loop() {
         if (tu && !sims.includes(tu)) sims.push(tu);
       }
       for (const u of sims) {
-        if (autoDist && u === uni) continue; // pinned orb: the drawn canvas holds still while the others keep simulating
+        if ((autoDist || organizeMode) && u === uni) continue; // pinned orb/grid: the drawn canvas holds still while the others keep simulating
         const baseDt = u.dt || 0.3;
         if (s <= 1.2) u.step(baseDt * s);
         else { const sub = 2; for (let i = 0; i < sub; i++) u.step(baseDt * s / sub); }
@@ -10177,6 +10402,7 @@ function loop() {
       virtT += dtReal * s;
     }
     if (autoDist && uni) layoutOrb(uni); // pinned fit-to-canvas orb overrides orbital motion
+    else if (organizeMode && uni) layoutOrganize(uni); // pinned fit-to-canvas grid overrides orbital motion
     try { camGlideStep(nowReal); } catch {} // reader locates glide the pan; gestures/Fit cancel it
     // selection is light-only (gold halo + gold rows follow ren.selId), so
     // there is no per-frame spotlight work here — bodies never move for a pick.
@@ -11617,7 +11843,9 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
       const allFs = (fs && fs.length) ? fs : (dt.files && dt.files.length ? [...dt.files] : []);
       if (allFs.length) {
                 hideUploadProg(gTok); // gathering done — ingestFiles raises its own tracker next
-        ingestFiles(allFs, { where: 'drop' }); return;
+        try { await ingestFiles(allFs, { where: 'drop' }); } catch (e) { console.warn('drop intake failed', e); }
+        if (allFs.truncated) toast('That folder holds more than ' + INTAKE_FILE_MAX + ' documents — the first ' + INTAKE_FILE_MAX + ' came in; split the rest into another folder and import that too', 9000);
+        return;
       }
       hideUploadProg(gTok); // nothing to load — stand the gathering state down
       // No file bytes. Common sources: Gmail/Outlook/Drive web drags (links only),
@@ -13340,6 +13568,7 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
   const autoBtn = $('#autoBtn');
   if (autoBtn) autoBtn.onclick = () => {
     autoDist = !autoDist;
+    if (autoDist && organizeMode) { organizeMode = false; try { syncOrganizeBtn(); } catch {} } // an orb vs a grid: one pinned layout at a time
     clearFit(); // distribute re-pins every body: any fitted view is stale
     // hand-placed spots only live inside distribute mode: toggling either way
     // reseats every body (fresh fibonacci orb on enable, free physics on disable)
@@ -13354,6 +13583,28 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
     toast(autoDist ? 'Auto-distribute on — bodies pinned in a fit-to-canvas orb' : 'Orbital dynamics restored');
   };
   syncAutoBtn();
+  // bottom pill "Organize" button: pin every body in a fit-to-canvas grid,
+  // overriding orbital motion; toggling off restores dynamics (persisted).
+  // Mutually exclusive with Distribute; Fit is camera-only so it frames the
+  // grid untouched.
+  const organizeBtn = $('#organizeBtn');
+  if (organizeBtn) organizeBtn.onclick = () => {
+    if (!uni || !uni.nodes.length) { toast('Nothing to organize — the canvas is empty'); return; }
+    organizeMode = !organizeMode;
+    if (organizeMode) {
+      clearFit(); // re-gridding every body: any fitted view is stale
+      if (autoDist) { autoDist = false; syncAutoBtn(); } // an orb vs a grid: one pinned layout at a time
+      if (uni) for (const n of uni.nodes) { n._ox = n._oy = n._oz = undefined; n._held = false; }
+    } else if (uni) {
+      // same calm release as distribute-off: re-seat settled (real shell
+      // positions, correct orbital velocities) instead of dropping every
+      // body down the gravity well into one pile
+      try { settleFresh(uni); } catch { /* the live sim finishes the job */ }
+    }
+    syncOrganizeBtn(); saveUi();
+    toast(organizeMode ? 'Organize on — bodies pinned in a fit-to-canvas grid' : 'Orbital dynamics restored');
+  };
+  syncOrganizeBtn();
   // bottom pill "Plain Body" button: flat white discs + thin black outline,
   // photo + glow overlays off; toggling off restores textured orbs (persisted)
   const simpleOrbBtn = $('#simpleOrbBtn');
@@ -14100,6 +14351,8 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
       if (typeof s.rotOn === 'boolean') rotOn = s.rotOn;
       { const sv = s.speedMul ?? s.rotMul; if (typeof sv === 'number' && sv >= 0 && sv <= SPEED_MAX) rotMul = sv; }
       if (s.autoDist === true || s.autoDist === false) autoDist = s.autoDist;
+      if (s.organizeMode === true || s.organizeMode === false) organizeMode = s.organizeMode;
+      if (organizeMode && autoDist) autoDist = false; // one pinned layout at a time
       if (s.simpleOrb === true) { simpleOrb = true; simpleOrb2 = false; }
       else if (s.simpleOrb2 === true) { simpleOrb2 = true; simpleOrb = false; }
       else if (s.simpleOrb === false && s.simpleOrb2 === false) { simpleOrb = false; simpleOrb2 = false; }
@@ -14496,7 +14749,7 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
     if (!f) return;
     await absorbMasterIntoCanvas(f);
   };
-            window.__visidocsverse = { get uni() { return uni; }, get unis() { return unis; }, get thematicThemes() { return thematicThemes; }, ren, vault, rebuild, rebuildAllTabs, entangleSync, renderTabs, switchCanvas, closeCanvas, removeFromCanvas, deleteEverywhere, removeAllFromCanvas, removeIdsFromCanvas, removeUniverseFromCanvas, toggleAssoc: (...a) => vault.toggleAssoc(...a), confirmDlg, infoDlg, openPickModal, setLog, syncIntakeLog, openSrcPop, closeSrcPop, srcSection, buildBackupObject, applyBackupObject, mergeBackupObject, looksLikeBackup, countBackupDocs, collectHandoffData, renderHandoffText, openHandoffModal, setNotes, renderNotesPane, restoreMasterFromFile, absorbMasterIntoCanvas, ingestFiles, getDropFiles, nativeFolderImport, readFileAsText, intakeAllowed, cleanName, deleteTag, deleteTagEverywhere, mergeTags, renameTag, renameTagConfirm, openTagRenameEditor, openTagPop, closeTagPop, openHowStart, closeHowStart, downloadUserManual, showCloseGuardPane, hideCloseGuardPane, needsBackupGuard, markBackupDirty, exitAppNow, showAssoc, hideAssoc, showAssocAll, clearAssoc, focusAssocDoc, toggleSnapCenter, get snapCenter() { return snapCenter; }, saveAllProjects, lastLoadError: null, lastLoadInfo: null, get activeId() { return activeId; }, defocusSun, getNote, saveNote, deleteNote, getThematicWhole, wholeVisidocsverseDocs, get thematicWhole() { return thematicWhole; }, get wholeThemes() { return wholeThemes; }, get helpTexts() { return { ...helpTexts }; }, openHelpEditor, helpEditAllowed, DEFAULT_HELP, eula: { accepted: () => eulaAccepted(), show: () => showEulaModal() }, update: { version: APP_VERSION, gate: () => needsUpdateCheck(), check: (n) => checkForUpdates(n || toast), show: (info, n) => showUpdateBanner(info, n || toast), hide: (r) => hideUpdateBanner(r !== false), webVersion: WEB_VERSION, running: () => runningWebVersion(), backend: () => loaderBackend(), restart: () => { try { toast('Updates apply by themselves next time you open the app — nothing to press.'); } catch (e) {} } }, get lastSeed() { return lastSeedCount; }, license: { verify: (t) => verifyLicenseKey(t), gate: () => needsLicenseGate(), show: (note) => showLicenseModal(note), dodoStartup: () => verifyLicenseOnStartup(), dodoActivate: (k, n) => activateLicenseKey(k, n), dodoDeactivate: () => deactivateLicenseRemote(), trial: { status: () => trialStatus(), endDate: (s) => trialEndDate(s), days: TRIAL_DAYS, readonly: () => isTrialReadOnly(), paywall: () => openTrialPaywall(), subscribe: () => openSubscribePage(), expiredModal: (st) => showTrialExpiredModal(st) } } };
+            window.__visidocsverse = { get uni() { return uni; }, get unis() { return unis; }, get thematicThemes() { return thematicThemes; }, ren, vault, rebuild, rebuildAllTabs, entangleSync, renderTabs, switchCanvas, closeCanvas, removeFromCanvas, deleteEverywhere, removeAllFromCanvas, removeIdsFromCanvas, removeUniverseFromCanvas, toggleAssoc: (...a) => vault.toggleAssoc(...a), confirmDlg, infoDlg, openPickModal, setLog, syncIntakeLog, dismissIntakeLog, saveIntakeReport, selFan, openSrcPop, closeSrcPop, srcSection, buildBackupObject, applyBackupObject, mergeBackupObject, looksLikeBackup, countBackupDocs, collectHandoffData, renderHandoffText, openHandoffModal, setNotes, renderNotesPane, restoreMasterFromFile, absorbMasterIntoCanvas, ingestFiles, getDropFiles, nativeFolderImport, readFileAsText, intakeAllowed, cleanName, deleteTag, deleteTagEverywhere, mergeTags, renameTag, renameTagConfirm, openTagRenameEditor, openTagPop, closeTagPop, openHowStart, closeHowStart, downloadUserManual, showCloseGuardPane, hideCloseGuardPane, needsBackupGuard, markBackupDirty, exitAppNow, showAssoc, hideAssoc, showAssocAll, clearAssoc, focusAssocDoc, toggleSnapCenter, get snapCenter() { return snapCenter; }, saveAllProjects, lastLoadError: null, lastLoadInfo: null, get activeId() { return activeId; }, defocusSun, getNote, saveNote, deleteNote, getThematicWhole, wholeVisidocsverseDocs, get thematicWhole() { return thematicWhole; }, get wholeThemes() { return wholeThemes; }, get helpTexts() { return { ...helpTexts }; }, openHelpEditor, helpEditAllowed, DEFAULT_HELP, eula: { accepted: () => eulaAccepted(), show: () => showEulaModal() }, update: { version: APP_VERSION, gate: () => needsUpdateCheck(), check: (n) => checkForUpdates(n || toast), show: (info, n) => showUpdateBanner(info, n || toast), hide: (r) => hideUpdateBanner(r !== false), webVersion: WEB_VERSION, running: () => runningWebVersion(), backend: () => loaderBackend(), restart: () => { try { toast('Updates apply by themselves next time you open the app — nothing to press.'); } catch (e) {} } }, get lastSeed() { return lastSeedCount; }, license: { verify: (t) => verifyLicenseKey(t), gate: () => needsLicenseGate(), show: (note) => showLicenseModal(note), dodoStartup: () => verifyLicenseOnStartup(), dodoActivate: (k, n) => activateLicenseKey(k, n), dodoDeactivate: () => deactivateLicenseRemote(), trial: { status: () => trialStatus(), endDate: (s) => trialEndDate(s), days: TRIAL_DAYS, readonly: () => isTrialReadOnly(), paywall: () => openTrialPaywall(), subscribe: () => openSubscribePage(), expiredModal: (st) => showTrialExpiredModal(st) } } };
     try { Object.assign(window.__visidocsverse, { docApaInfo, docApaText, docApaHtml, copyApaCite, apaSentenceCase, apaTitleCaseJournal, apaAuthorText, mediaKind, hydrateMedia, fileTypeKey, notesImageDrop, deleteNoteEntry, setNotes, closeNotesPane, renderNotesPane, openNotePop, closeNotePop, openNoteEditor, closeNoteEditor, resolveCiteMeta, origPut, origGet, get notesOpen() { return notesOpen; }, get notesDocId() { return notesDocId; }, get shownId() { return shownId; }, get paneId() { return paneId; } }); } catch {} // notes/APA handles for scripted checks
   try { Object.assign(window.__visidocsverse, { diskUsable, diskVaultDir, diskVaultLabel, diskPut, diskGetBlob, diskListKeys, migrateIdbOriginalsToDisk, origBlob, purgeImages }); } catch {} // disk-vault handles for scripted checks
   window.addEventListener('resize', () => ren.resize());
