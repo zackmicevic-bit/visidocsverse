@@ -44,7 +44,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, runningWebVersion, stageBundleToDisk } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.78';
+export const APP_VERSION = '1.0.80';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -257,6 +257,10 @@ function pillDiagHtml() {
     const state = !org ? 'absent from the page'
       : (org.hidden ? 'in the page but hidden' : ((org.offsetParent === null) ? 'in the page but not shown' : 'present and shown'));
     // v78: geometry pinpoints "present but invisible" — size, label, parent.
+    // v79: plus duplicate-id counts, screen positions, cover stack, paint
+    // style — a labelled full-size button in the right parent can only be
+    // invisible if it paints transparent, is covered, or lives in a
+    // duplicate structure. One screenshot of this line settles which.
     let geom = '';
     try {
       if (org) {
@@ -264,6 +268,32 @@ function pillDiagHtml() {
         const p = org.parentNode;
         const sibs = p ? [...p.children].indexOf(org) : -1;
         geom = ` · ORG ${((org.textContent || '').trim()) ? 'labelled' : 'UNLABELLED'} ${Math.round(r.width)}x${Math.round(r.height)} in ${(p && p.id) ? '#' + p.id : '?'}[${sibs}]`;
+        try {
+          geom += ` · ids distSplit x${document.querySelectorAll('#distSplit').length} · organizeBtn x${document.querySelectorAll('#organizeBtn').length} · hintBar x${document.querySelectorAll('#hintBar').length}`;
+        } catch {}
+        try {
+          const f = document.getElementById('fitBtn'), q = document.getElementById('isoBtn');
+          const rf = f ? f.getBoundingClientRect() : null, rq = q ? q.getBoundingClientRect() : null;
+          const cs = getComputedStyle(org);
+          let cover = '';
+          try {
+            const stack = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2) || [];
+            cover = ` cover=[${stack.filter(e => e !== org).slice(0, 3).map(e => (e.id ? '#' + e.id : ((e.className && typeof e.className === 'string' && e.className.split(' ')[0]) ? '.' + e.className.split(' ')[0] : (e.tagName || '?')))).join(' ')}]`;
+          } catch {}
+          // v80: sibling-ink control + swap proof — is black organize-specific,
+          // and is the bundle actually swapped in (vs shell's own files)?
+          try {
+            const f2 = document.getElementById('fitBtn');
+            if (f2) geom += ` fitCol=${getComputedStyle(f2).color}`;
+          } catch {}
+          try {
+            const cssSwapped = !!document.getElementById('vdl-swapped-style');
+            let runv = '';
+            try { runv = String(window.__runningWebVersion || '(baked)'); } catch { runv = '?'; }
+            geom += ` ${cssSwapped ? 'swapped-css' : 'shell-css'} runv=${runv}`;
+          } catch {}
+          geom += ` · ORG@x${Math.round(r.left)} fitR${rf ? Math.round(rf.right) : '?'} isoL${rq ? Math.round(rq.left) : '?'} vis=${cs.visibility} op=${cs.opacity} col=${cs.color}${cover}`;
+        } catch {}
       }
     } catch {}
     let fix = '';
@@ -274,6 +304,22 @@ function pillDiagHtml() {
       if (org && !needsFix) {
         const r0 = org.getBoundingClientRect();
         if (!((org.textContent || '').trim()) || r0.width < 5) needsFix = true;
+        else {
+          // v79: same paint-level ghost check as pillAudit. v80: near-black
+          // ink on a dark tab counts too (the field ghost is rgb(0,0,0)).
+          try {
+            const cs0 = getComputedStyle(org);
+            const col0 = String(cs0.color || '');
+            const mm0 = /rgba?\(([^)]+)\)/.exec(col0);
+            if (mm0) {
+              const ps0 = mm0[1].split(',').map(s => parseFloat(s));
+              if (ps0.length >= 4 && ps0[3] < 0.05) needsFix = true;
+              if ((ps0[0] + ps0[1] + ps0[2]) < 60) needsFix = true;
+            } else if (/transparent/i.test(col0)) needsFix = true;
+            if (!needsFix && parseFloat(cs0.opacity) < 0.05) needsFix = true;
+            else if (!needsFix && String(cs0.visibility) === 'hidden') needsFix = true;
+          } catch {}
+        }
       }
     } catch {}
     if (needsFix) {

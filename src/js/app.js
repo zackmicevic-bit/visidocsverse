@@ -13578,6 +13578,7 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
       ['docIconBtn', 'split-r', 'Turn bodies into document icons: plain white page icons instead of orbs (same sizes, labels, tethers and selection) — only available in MAIN and TAGS view modes (theme bodies always stay round; in a Thematic view, clicking it says so instead of switching)', null, '<svg viewBox="0 0 12 14" aria-hidden="true" style="height:1.1em;width:auto;vertical-align:-0.2em;margin:0 4px 0 1px"><path d="M2 0h6l4 4v9a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V1a1 1 0 0 1 1-1z" fill="#ffffff" stroke="#000000" stroke-width="1"/><path d="M8 0l4 4H8z" fill="#c7d0dd"/><path d="M3 6.6h6M3 9h6M3 11.4h4" stroke="#7c8798" stroke-width="1" fill="none"/></svg>'],
     ]],
   ];
+  let pillFreshSwapped = false; // v79: fresh-node ghost swap, once per session (declared before first reconcile call — TDZ would abort the repair)
   function reconcilePillDom() {
     try {
       const row = document.querySelector('#hintBar .hb-btns');
@@ -13633,13 +13634,62 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
         const o2 = byId('organizeBtn'), ds2 = byId('distSplit');
         if (o2) {
           try { o2.hidden = false; } catch {}
-          try { if (o2.style) { o2.style.display = ''; o2.style.width = ''; o2.style.visibility = ''; o2.style.opacity = ''; } } catch {}
+          try { if (o2.style) { o2.style.display = ''; o2.style.width = ''; o2.style.visibility = ''; o2.style.opacity = ''; o2.style.color = ''; } } catch {}
           try { if (!((o2.textContent || '').trim())) o2.textContent = 'Organize'; } catch {}
           try { if (!o2.classList.contains('split-r')) o2.classList.add('split-r'); } catch {}
+          // v80: the field ghost computes to pure black ink (rgb(0,0,0)) on a
+          // dark tab while its siblings compute light — force the sibling ink
+          // inline with !important (beats any stylesheet rule; per-node, so
+          // the theme follows the siblings by construction). Only when the
+          // computed ink is suspect (transparent or near-black); normal ink
+          // (including the white .on state) is never touched.
+          try {
+            const cs2 = getComputedStyle(o2);
+            const col2 = String(cs2.color || '');
+            const mm2 = /rgba?\(([^)]+)\)/.exec(col2);
+            let suspect = /transparent/i.test(col2);
+            if (mm2) {
+              const ps2 = mm2[1].split(',').map(s => parseFloat(s));
+              if (ps2.length >= 4 && ps2[3] < 0.05) suspect = true;
+              if ((ps2[0] + ps2[1] + ps2[2]) < 60) suspect = true;
+            }
+            if (suspect) {
+              let ink = '#aebdd6';
+              try {
+                const fsib = byId('fitBtn');
+                if (fsib) {
+                  const fc = String(getComputedStyle(fsib).color || '');
+                  if (/rgba?\(([^)]+)\)/.test(fc)) ink = fc;
+                }
+              } catch {}
+              try { o2.style.setProperty('color', ink, 'important'); } catch { try { o2.style.color = ink; } catch {} }
+              try { o2.style.setProperty('-webkit-text-fill-color', ink, 'important'); } catch {}
+            }
+          } catch {}
           if (ds2 && o2.parentNode !== ds2) {
             const spec = (PILL_SPEC.find(s => s[1] === 'distSplit') || [])[2] || [];
             place(ds2, spec, 2, o2);
           }
+          // v79: the field ghost looks perfect on paper (labelled, sized, in
+          // place) yet paints nothing — a stuck render object from old
+          // shells/swaps. A brand-new node with the same id/class/title/text
+          // (handler carried over) gets a fresh render object. Once/session;
+          // boot-time swaps are rewired by the wiring below, post-boot swaps
+          // carry the old node's handler along.
+          try {
+            if (!pillFreshSwapped) {
+              const r3 = o2.getBoundingClientRect();
+              if (((o2.textContent || '').trim()) && r3.width >= 5) {
+                const fresh = document.createElement('button');
+                fresh.id = 'organizeBtn';
+                fresh.className = o2.className || 'split-r';
+                try { fresh.title = o2.title; } catch {}
+                try { fresh.textContent = (o2.textContent || '').trim() || 'Organize'; } catch {}
+                try { if (typeof o2.onclick === 'function') fresh.onclick = o2.onclick; } catch {}
+                try { o2.parentNode.replaceChild(fresh, o2); pillFreshSwapped = true; } catch {}
+              }
+            }
+          } catch {}
         }
       } catch {}
     } catch {}
@@ -13659,6 +13709,22 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
         if (o && !bad) {
           const r = o.getBoundingClientRect();
           if (!((o.textContent || '').trim()) || r.width < 5) bad = true;
+          else {
+            // v79: paint-level ghost — box+label present yet nothing paints.
+            // v80: near-black ink on a dark tab counts too (field = rgb(0,0,0)).
+            try {
+              const cs = getComputedStyle(o);
+              const col = String(cs.color || '');
+              const mm = /rgba?\(([^)]+)\)/.exec(col);
+              if (mm) {
+                const ps = mm[1].split(',').map(s => parseFloat(s));
+                if (ps.length >= 4 && ps[3] < 0.05) bad = true;
+                if ((ps[0] + ps[1] + ps[2]) < 60) bad = true;
+              } else if (/transparent/i.test(col)) bad = true;
+              if (!bad && parseFloat(cs.opacity) < 0.05) bad = true;
+              else if (!bad && String(cs.visibility) === 'hidden') bad = true;
+            } catch {}
+          }
         }
       } catch {}
       if (bad) {
