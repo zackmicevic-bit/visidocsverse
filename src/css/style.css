@@ -2142,6 +2142,7 @@
   #updateNotes .upb-date { font-size:11px; color:var(--mut); }
   #updateNotes ul { margin:4px 0 2px; padding-left:18px; }
   #updateNotes li { margin:2px 0; }
+  #updateNotes .upb-new, #ucmBody .upb-new { font-weight:700; color:var(--sun); margin-top:8px; font-size:11.5px; }
   #updateBanner .rowbtns { margin-top:8px; }
   .upb-hint { font-size:10.5px; color:var(--mut); margin-top:6px; line-height:1.5; }
   /* manual update-check result: a persistent centered modal (unlike the auto

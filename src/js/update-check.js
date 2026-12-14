@@ -44,7 +44,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, runningWebVersion, stageBundleToDisk } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.72';
+export const APP_VERSION = '1.0.73';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -228,6 +228,21 @@ function esc(s) {
 
 // Park the banner just under the top pill (which wraps taller with many
 // tabs); re-run on resize while visible.
+function whatsNewHtml(info) {
+  // "What's new" block: the feed's release notes as a short labelled list.
+  // Shared by the auto banner and the manual result modal. Returns '' when
+  // the feed carries no notes (older feeds) — then each popup reads exactly
+  // as before, so a noteless feed can never blank a popup.
+  try {
+    const notes = (info && Array.isArray(info.releaseNotes) ? info.releaseNotes : [])
+      .map((x) => String(x == null ? '' : x).trim()).filter(Boolean);
+    if (!notes.length) return '';
+    const ver = esc(info.latestVersion || '');
+    return `<div class="upb-new">What\u2019s new${ver ? ` in ${ver}` : ''}:</div>`
+      + '<ul>' + notes.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>';
+  } catch { return ''; }
+}
+
 function placeUpdateBanner() {
   const b = document.getElementById('updateBanner');
   if (!b || b.hidden) return;
@@ -265,10 +280,16 @@ export function showUpdateBanner(info, notify, opts) {
       n.innerHTML = staged
         ? '<div>Close the app and open it again — that\u2019s all. The update is already downloaded and applies by itself. Nothing to install.</div>'
         : '<div>Downloading now — keep working. It applies by itself next time you open the app.</div>';
+      // what's new rides under the instruction: the popup says what changed,
+      // not just that something changed (feed releaseNotes, capped at fetch).
+      const wn = whatsNewHtml(info);
+      if (wn) n.innerHTML += wn;
     } else if (info.releaseDate || (info.releaseNotes && info.releaseNotes.length)) {
       const bits = [];
       if (info.releaseDate) bits.push(`<div class="upb-date">Released ${esc(info.releaseDate)}</div>`);
-      if (info.releaseNotes && info.releaseNotes.length) {
+      const wn = whatsNewHtml(info);
+      if (wn) bits.push(wn);
+      else if (info.releaseNotes && info.releaseNotes.length) {
         bits.push('<ul>' + info.releaseNotes.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>');
       }
       n.innerHTML = bits.join('') || '<div class="upb-date">A newer version is ready.</div>';
@@ -415,6 +436,9 @@ export function showUpdateCheckModal(kind, info, detail) {
       } else {
         bits.push('<div class="ucm-ver">A new installer is available — press Download.</div>');
       }
+      // what's new, same block as the auto banner (feed releaseNotes).
+      const wn = whatsNewHtml(info);
+      if (wn) bits.push(wn);
       b.innerHTML = bits.join('');
     }
     // v56: web updates never offer Download (the pinned installer would be a
