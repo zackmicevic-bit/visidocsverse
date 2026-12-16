@@ -44,7 +44,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, runningWebVersion, stageBundleToDisk } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.80';
+export const APP_VERSION = '1.0.81';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -257,10 +257,11 @@ function pillDiagHtml() {
     const state = !org ? 'absent from the page'
       : (org.hidden ? 'in the page but hidden' : ((org.offsetParent === null) ? 'in the page but not shown' : 'present and shown'));
     // v78: geometry pinpoints "present but invisible" — size, label, parent.
-    // v79: plus duplicate-id counts, screen positions, cover stack, paint
-    // style — a labelled full-size button in the right parent can only be
-    // invisible if it paints transparent, is covered, or lives in a
-    // duplicate structure. One screenshot of this line settles which.
+    // HARD-BAKED (v79+ — permanent field telemetry, do not remove): plus
+    // duplicate-id counts, screen positions, cover stack, paint style — a
+    // labelled full-size button in the right parent can only be invisible
+    // if it paints transparent, is covered, or lives in a duplicate
+    // structure. One screenshot of this line settles which.
     let geom = '';
     try {
       if (org) {
@@ -280,8 +281,9 @@ function pillDiagHtml() {
             const stack = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2) || [];
             cover = ` cover=[${stack.filter(e => e !== org).slice(0, 3).map(e => (e.id ? '#' + e.id : ((e.className && typeof e.className === 'string' && e.className.split(' ')[0]) ? '.' + e.className.split(' ')[0] : (e.tagName || '?')))).join(' ')}]`;
           } catch {}
-          // v80: sibling-ink control + swap proof — is black organize-specific,
-          // and is the bundle actually swapped in (vs shell's own files)?
+          // HARD-BAKED (v80 — permanent, do not remove): sibling-ink
+          // control + swap proof — is black organize-specific, and is the
+          // bundle actually swapped in (vs shell's own files)?
           try {
             const f2 = document.getElementById('fitBtn');
             if (f2) geom += ` fitCol=${getComputedStyle(f2).color}`;
@@ -297,16 +299,17 @@ function pillDiagHtml() {
       }
     } catch {}
     let fix = '';
-    // v78: repair triggers not just when missing/hidden, but when present yet
-    // unlabelled or zero-width (the field's "present and shown" ghost).
+    // HARD-BAKED (v78+ — permanent, do not remove): repair triggers not
+    // just when missing/hidden, but when present yet unlabelled or
+    // zero-width (the field's "present and shown" ghost).
     let needsFix = (!org || org.hidden || org.offsetParent === null);
     try {
       if (org && !needsFix) {
         const r0 = org.getBoundingClientRect();
         if (!((org.textContent || '').trim()) || r0.width < 5) needsFix = true;
         else {
-          // v79: same paint-level ghost check as pillAudit. v80: near-black
-          // ink on a dark tab counts too (the field ghost is rgb(0,0,0)).
+          // HARD-BAKED (v79 paint check + v80 near-black — permanent, do not
+          // remove): the field ghost is rgb(0,0,0) ink on a dark tab.
           try {
             const cs0 = getComputedStyle(org);
             const col0 = String(cs0.color || '');

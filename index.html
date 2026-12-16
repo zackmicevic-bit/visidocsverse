@@ -545,6 +545,7 @@ try {
   })();
 } catch (e) {}
 window.__reportBootError = function (msg) {
+  if (window.__bootDone) { try { console.warn('[runtime]', String(msg)); } catch (e) {} return; } // booted healthy: later noise (e.g. a worker hiccup) is not a startup failure
   try { window.__bootErrors.push(String(msg)); } catch (e) {}
   try { document.title = 'VisiDocsVerse [STARTUP FAILED]'; } catch (e) {}
   try {

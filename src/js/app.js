@@ -33,6 +33,7 @@ function bootStage(s) {
 }
 function bootPillDone() {
   try { window.__bootDone = true; } catch (e) {}
+  try { var be = document.getElementById('bootErr'); if (be) be.remove(); } catch (e) {} // a transient pre-boot error must not brand a healthy boot STARTUP FAILED
   try {
     const p = document.getElementById('bootPill');
     if (p) {
@@ -9625,16 +9626,17 @@ async function ocrPictures(pics) { // [{blob, cap}] -> [{cap, text}] (high-confi
   let worker = null;
   try {
     const { createWorker } = await import('./vendor/tesseract.mjs');
-    // Absolute, same-origin-with-the-page URLs: the worker resolves its
-    // core/lang files against these, and relative paths would mis-resolve
-    // inside the worker — while a cross-origin URL dies in importScripts /
-    // dynamic import with an uncatchable NetworkError banner. vendorBase()
-    // is module-relative when the module shares the page origin (desktop
+    // Absolute, same-origin-with-the-page URLs: vendorBase() is
+    // module-relative when the module shares the page origin (desktop
     // export, static servers) and falls back to the preview's page-relative
-    // src/vendor/ layout (whose modules are served cross-origin from the
-    // bare domain, so import.meta URLs would be cross-origin there and can
-    // serve a stale saved copy — page-relative URLs are live).
+    // src/vendor/ layout (preview modules are served cross-origin from the
+    // bare domain, so page-relative URLs are the live ones). The worker
+    // itself runs from a page-fetched, blob-patched copy (ocrWorkerUrl) —
+    // worker-context fetches of these URLs cannot be trusted (see there).
     const tessBase = vendorBase() + 'tess/';
+    let ocrWorkerPath = tessBase + 'worker.min.js';
+    try { ocrWorkerPath = await ocrWorkerUrl(tessBase); }
+    catch (e) { console.warn('OCR asset preload failed — falling back to the direct worker', (e && e.message) || e); }
     // The engine start has no built-in timeout and has parked whole intakes
     // here (status stuck at "reading…"): race it, fail OCR fast on timeout,
     // keep the text import. A late-resolving worker is terminated, never leaked.
@@ -9648,12 +9650,11 @@ async function ocrPictures(pics) { // [{blob, cap}] -> [{cap, text}] (high-confi
       // A noop handler keeps load failures on the handled path: OCR is
       // skipped with a console warning and the app runs on without pictures.
       errorHandler: () => {},
-      // Direct worker, NO blob shim (workerBlobURL:false): tesseract's
-      // default wraps workerPath in a Blob whose importScripts() intermittently
-      // fails to load under the preview service worker (uncaught NetworkError
-      // banner). A same-origin direct worker loads reliably instead.
+      // workerBlobURL:false — ocrWorkerPath may already BE a blob URL (the
+      // patched worker); tesseract's own shim would re-wrap it in another
+      // importScripts blob for no benefit.
       workerBlobURL: false,
-      workerPath: tessBase + 'worker.min.js',
+      workerPath: ocrWorkerPath,
       langPath: tessBase,
       corePath: tessBase,
     });
@@ -9674,7 +9675,10 @@ async function ocrPictures(pics) { // [{blob, cap}] -> [{cap, text}] (high-confi
       if (uploadCancelRequested) throw new Error(UPLOAD_CANCELLED); // Stop button: abort promptly, keep earlier files
       found.attemptedCount++;
       try {
-        const job = worker.recognize(pic.blob);
+        // Text-only output: the vendored core has no GetJSONText, so the
+        // default blocks output crashes result-building inside the worker;
+        // the app only reads data.text + data.confidence anyway.
+        const job = worker.recognize(pic.blob, {}, { blocks: false, text: true, hocr: false, tsv: false });
         const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('OCR timed out')), OCR_TIMEOUT_MS));
         const ret = await Promise.race([job, timeout]);
         const text = String((ret && ret.data && ret.data.text) || '').replace(/\s+/g, ' ').trim().slice(0, OCR_MAX_CHARS);
@@ -9708,6 +9712,12 @@ async function backfillOcr() {
     const docs = vault.tabs.flatMap(t => t.docs || []);
     let sealed = false;
     const due = [];
+    // Standalone picture files (a lone .jpg/.png import) keep their one
+    // picture as the original in the sidecar, not in d.images — the pump
+    // (keyed on d.images) can never retry them, so backfill owns them.
+    const isStandalonePic = (x) => x && (!Array.isArray(x.images) || !x.images.length) && x.origKey &&
+      (/^image\//i.test(x.origType || '') || /\.(jpe?g|png|gif|webp)$/i.test(x.name || '')) &&
+      !String(x.text || '').includes(OCR_MARK);
     // repair: intakes before the queue fix sealed docs done while pictures
     // remained unread (ocrFrom < images.length, no engine-death tries). Unseal
     // them so the background pump finishes their pages; engine-dead seals
@@ -9715,8 +9725,10 @@ async function backfillOcr() {
     // ocrFrom >= images.length, so they can never match.
     for (const d of docs) {
       try {
-        if (d && d.ocrDone === true && Number.isInteger(d.ocrFrom) && Array.isArray(d.images) &&
-            d.ocrFrom < d.images.length && !(Number.isInteger(d.ocrTries) && d.ocrTries >= 3)) {
+        if (d && d.ocrDone === true &&
+            ((Number.isInteger(d.ocrFrom) && d.ocrFrom < ((d.images || []).length || (isStandalonePic(d) ? 1 : 0))) ||
+             (isStandalonePic(d) && !Number.isInteger(d.ocrFrom))) &&
+            !(Number.isInteger(d.ocrTries) && d.ocrTries >= 3)) {
           d.ocrDone = false; sealed = true;
           console.warn('backfill: unsealed ' + (d.name || d.id) + ' at picture ' + d.ocrFrom + '/' + d.images.length + ' — background OCR will finish it');
         }
@@ -9728,7 +9740,12 @@ async function backfillOcr() {
         if (Array.isArray(d.images) && d.images.length > OCR_MAX_IMAGES && !Number.isInteger(d.ocrFrom) && String(d.text || '').includes(OCR_MARK)) { d.ocrFrom = OCR_MAX_IMAGES; d.ocrDone = false; sealed = true; }
         else continue;
       }
-      if (!d.images || !d.images.length) { d.ocrDone = true; sealed = true; continue; }
+      if (!d.images || !d.images.length) {
+        // standalone picture: retry from the original bytes (pump can't see it)
+        if (isStandalonePic(d) && !(Number.isInteger(d.ocrTries) && d.ocrTries >= 3)) due.push(d);
+        else { d.ocrDone = true; sealed = true; }
+        continue;
+      }
       if (Number.isInteger(d.ocrFrom)) continue; // background queue owns this doc — no double-read
       if (String(d.text || '').includes(OCR_MARK)) { d.ocrDone = true; sealed = true; continue; }
       due.push(d);
@@ -9748,6 +9765,11 @@ async function backfillOcr() {
         if (!rec || !rec.blob) continue;
         pics.push({ blob: rec.blob, cap: im.cap || 'image', at: bpi });
       }
+      if (!pics.length && !bimgs.length) {
+        try { const ob = await origBlob(d); if (ob && ob.size > 0) pics.push({ blob: ob, cap: d.name || 'image', at: 0 }); } catch { /* bytes gone — seal path below */ }
+      }
+      const picCount = bimgs.length || (pics.length ? 1 : 0); // standalone: the original is the one picture
+      if (!bimgs.length && !pics.length) d.ocrFrom = 1; // standalone original bytes gone: seal, don't retry every boot
       const failedBefore = ocrFailedOnce;
       let sections = [];
       if (pics.length) {
@@ -9761,7 +9783,7 @@ async function backfillOcr() {
         if (Number.isInteger(blast) && blast >= 0) d.ocrFrom = blast + 1;
       }
       // (engine failure: ocrFrom untouched — backfill's retry/seal path governs)
-      d.ocrDone = sections.length ? (Number.isInteger(d.ocrFrom) && d.ocrFrom >= bimgs.length) : (!failedBefore && !ocrFailedOnce);
+      d.ocrDone = sections.length ? (Number.isInteger(d.ocrFrom) && d.ocrFrom >= picCount) : (!failedBefore && !ocrFailedOnce);
       if (d.ocrDone === true) { delete d.ocrTries; }
       else {
         // broken engine (or unreadable blobs) must not nag every boot:
@@ -13578,7 +13600,9 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
       ['docIconBtn', 'split-r', 'Turn bodies into document icons: plain white page icons instead of orbs (same sizes, labels, tethers and selection) — only available in MAIN and TAGS view modes (theme bodies always stay round; in a Thematic view, clicking it says so instead of switching)', null, '<svg viewBox="0 0 12 14" aria-hidden="true" style="height:1.1em;width:auto;vertical-align:-0.2em;margin:0 4px 0 1px"><path d="M2 0h6l4 4v9a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V1a1 1 0 0 1 1-1z" fill="#ffffff" stroke="#000000" stroke-width="1"/><path d="M8 0l4 4H8z" fill="#c7d0dd"/><path d="M3 6.6h6M3 9h6M3 11.4h4" stroke="#7c8798" stroke-width="1" fill="none"/></svg>'],
     ]],
   ];
-  let pillFreshSwapped = false; // v79: fresh-node ghost swap, once per session (declared before first reconcile call — TDZ would abort the repair)
+  // HARD-BAKED (v79 — permanent, do not remove): fresh-node ghost swap, once
+  // per session (declared before first reconcile call — TDZ would abort the repair)
+  let pillFreshSwapped = false;
   function reconcilePillDom() {
     try {
       const row = document.querySelector('#hintBar .hb-btns');
@@ -13627,9 +13651,10 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
           f.classList.remove('split-r'); f.classList.add('split-m');
         }
       } catch {}
-      // v78: a present-but-invisible ORGANIZE (empty label, hiding inline
-      // style, stranded outside its split) is re-seated: label restored,
-      // hiding cleared, moved into distSplit at canonical index, split-r on.
+      // HARD-BAKED (v78 — permanent, do not remove): a present-but-invisible
+      // ORGANIZE (empty label, hiding inline style, stranded outside its
+      // split) is re-seated: label restored, hiding cleared, moved into
+      // distSplit at canonical index, split-r on.
       try {
         const o2 = byId('organizeBtn'), ds2 = byId('distSplit');
         if (o2) {
@@ -13637,11 +13662,12 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
           try { if (o2.style) { o2.style.display = ''; o2.style.width = ''; o2.style.visibility = ''; o2.style.opacity = ''; o2.style.color = ''; } } catch {}
           try { if (!((o2.textContent || '').trim())) o2.textContent = 'Organize'; } catch {}
           try { if (!o2.classList.contains('split-r')) o2.classList.add('split-r'); } catch {}
-          // v80: the field ghost computes to pure black ink (rgb(0,0,0)) on a
-          // dark tab while its siblings compute light — force the sibling ink
-          // inline with !important (beats any stylesheet rule; per-node, so
-          // the theme follows the siblings by construction). Only when the
-          // computed ink is suspect (transparent or near-black); normal ink
+          // HARD-BAKED (v80 — permanent, do not remove): the field ghost
+          // computes to pure black ink (rgb(0,0,0)) on a dark tab while its
+          // siblings compute light — force the sibling ink inline with
+          // !important (beats any stylesheet rule; per-node, so the theme
+          // follows the siblings by construction). Only when the computed
+          // ink is suspect (transparent or near-black); normal ink
           // (including the white .on state) is never touched.
           try {
             const cs2 = getComputedStyle(o2);
@@ -13670,12 +13696,13 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
             const spec = (PILL_SPEC.find(s => s[1] === 'distSplit') || [])[2] || [];
             place(ds2, spec, 2, o2);
           }
-          // v79: the field ghost looks perfect on paper (labelled, sized, in
-          // place) yet paints nothing — a stuck render object from old
-          // shells/swaps. A brand-new node with the same id/class/title/text
-          // (handler carried over) gets a fresh render object. Once/session;
-          // boot-time swaps are rewired by the wiring below, post-boot swaps
-          // carry the old node's handler along.
+          // HARD-BAKED (v79 — permanent, do not remove): the field ghost
+          // looks perfect on paper (labelled, sized, in place) yet paints
+          // nothing — a stuck render object from old shells/swaps. A
+          // brand-new node with the same id/class/title/text (handler carried
+          // over) gets a fresh render object. Once/session; boot-time swaps
+          // are rewired by the wiring below, post-boot swaps carry the old
+          // node's handler along.
           try {
             if (!pillFreshSwapped) {
               const r3 = o2.getBoundingClientRect();
@@ -13695,10 +13722,11 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
     } catch {}
   }
   try { reconcilePillDom(); } catch {}
-  // v76: belt-and-braces — if anything (late DOM settle, an old-shell quirk)
-  // drops ORGANIZE after this point, put it back. Re-pass post-settle and
-  // re-check inside the width observer; reconcile is idempotent so no-ops
-  // never loop (repairs capped at 5 per session).
+  // HARD-BAKED (v76 — permanent, do not remove): belt-and-braces — if
+  // anything (late DOM settle, an old-shell quirk) drops ORGANIZE after this
+  // point, put it back. Re-pass post-settle and re-check inside the width
+  // observer; reconcile is idempotent so no-ops never loop (repairs capped
+  // at 5 per session).
   let pillRepairs = 0;
   const pillAudit = () => {
     try {
@@ -13710,8 +13738,9 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
           const r = o.getBoundingClientRect();
           if (!((o.textContent || '').trim()) || r.width < 5) bad = true;
           else {
-            // v79: paint-level ghost — box+label present yet nothing paints.
-            // v80: near-black ink on a dark tab counts too (field = rgb(0,0,0)).
+            // HARD-BAKED (v79 paint check + v80 near-black — permanent, do not
+            // remove): box+label present yet nothing paints, or near-black
+            // ink on a dark tab (field = rgb(0,0,0)).
             try {
               const cs = getComputedStyle(o);
               const col = String(cs.color || '');
@@ -15079,3 +15108,36 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
 
 if (document.readyState !== 'loading') boot();
 else document.addEventListener('DOMContentLoaded', boot);
+let ocrAssetCache = null; // {base, promise} — engine blob URLs are session-lived by design
+// Page-context asset preload for the OCR worker. Worker-context fetches of
+// src/ assets fail in the Perchance preview (its service worker serves files
+// only to page-context requests: from any worker the same URLs 404/hang, so
+// tesseract could never load its core/language data there — NetworkError).
+// Fetch the four engine files HERE instead, create blob URLs, and patch the
+// vendored worker's three loader spots to use them (core importScripts, the
+// .wasm locateFile, the traineddata fetch). Verified live in preview:
+// synthetic + real scans recognize through this path; desktop behaves the
+// same, just delivered via blobs instead of worker-side fetches.
+async function ocrWorkerUrl(tessBase) {
+  if (ocrAssetCache && ocrAssetCache.base === tessBase) return ocrAssetCache.promise;
+  const promise = (async () => {
+    const [workerText, coreText, wasmBuf, langBuf] = await Promise.all([
+      fetch(tessBase + 'worker.min.js').then(r => { if (!r.ok) throw new Error('OCR worker fetch ' + r.status); return r.text(); }),
+      fetch(tessBase + 'tesseract-core-simd-lstm.wasm.js').then(r => { if (!r.ok) throw new Error('OCR core fetch ' + r.status); return r.text(); }),
+      fetch(tessBase + 'tesseract-core-simd-lstm.wasm').then(r => { if (!r.ok) throw new Error('OCR wasm fetch ' + r.status); return r.arrayBuffer(); }),
+      fetch(tessBase + 'eng.traineddata.gz').then(r => { if (!r.ok) throw new Error('OCR language fetch ' + r.status); return r.arrayBuffer(); }),
+    ]);
+    const coreUrl = URL.createObjectURL(new Blob([coreText], { type: 'text/javascript' }));
+    const wasmUrl = URL.createObjectURL(new Blob([wasmBuf], { type: 'application/wasm' }));
+    const langUrl = URL.createObjectURL(new Blob([langBuf], { type: 'application/gzip' }));
+    const patch = (txt, from, to) => { if (!txt.includes(from)) throw new Error('OCR worker patch point missing'); return txt.replace(from, to); };
+    let patched = 'globalThis.__TESS_CORE_URL__=' + JSON.stringify(coreUrl) + ';globalThis.__TESS_WASM_URL__=' + JSON.stringify(wasmUrl) + ';globalThis.__TESS_LANG_URL__=' + JSON.stringify(langUrl) + ';\n' + workerText;
+    patched = patch(patched, 'r.g.importScripts(l)', 'r.g.importScripts(globalThis.__TESS_CORE_URL__||l)');
+    patched = patch(patched, 'c({TesseractProgress:function(t)', 'c({locateFile:function(p){return /\\.wasm$/.test(p)?globalThis.__TESS_WASM_URL__:p},TesseractProgress:function(t)');
+    patched = patch(patched, 'O="".concat(d,"/").concat(i,".traineddata").concat(w?".gz":"")', 'O=globalThis.__TESS_LANG_URL__||"".concat(d,"/").concat(i,".traineddata").concat(w?".gz":"")');
+    return URL.createObjectURL(new Blob([patched], { type: 'text/javascript' }));
+  })();
+  ocrAssetCache = { base: tessBase, promise };
+  promise.catch(() => { if (ocrAssetCache && ocrAssetCache.promise === promise) ocrAssetCache = null; });
+  return promise;
+}

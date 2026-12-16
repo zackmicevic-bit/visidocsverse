@@ -295,6 +295,7 @@ function normalizeDoc(raw, fallbackName) {
   // 'disk' = app vault folder, 'idb' = browser sidecar. Old rows carry neither
   // and read IDB-first, disk-second, so every legacy library keeps working.
   if (r.origWhere === 'disk' || r.origWhere === 'idb') doc.origWhere = r.origWhere;
+  if (typeof r.origType === 'string' && r.origType.length <= 80) doc.origType = r.origType;
   if (typeof r.origFile === 'string' && /^[A-Za-z0-9_-]{1,128}\.[a-z0-9]{1,8}$/.test(r.origFile.trim())) doc.origFile = r.origFile.trim();
   // why the original bytes were not kept (surfaces as the honest Download
   // message instead of "older import"): 'too-large-for-browser-store' |
@@ -305,6 +306,10 @@ function normalizeDoc(raw, fallbackName) {
   // backfill attempt counter: a broken OCR engine must not nag every boot —
   // the backfill seals the doc after a few failed passes (see backfillOcr)
   if (Number.isInteger(r.ocrTries) && r.ocrTries > 0) doc.ocrTries = Math.min(99, r.ocrTries);
+  // OCR queue cursor: the background pump resumes from ocrFrom after a
+  // restart — dropping it here silently sealed queued docs at their first
+  // pictures on every reload.
+  if (Number.isInteger(r.ocrFrom) && r.ocrFrom >= 0) doc.ocrFrom = Math.min(99999, r.ocrFrom);
   // manual-tag spot anchors (slug -> source snippet): survive restores, pruned
   // to tags actually present so stale anchors never linger
   if (r.manualTags && typeof r.manualTags === 'object' && !Array.isArray(r.manualTags)) {
