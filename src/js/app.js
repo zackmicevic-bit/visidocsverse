@@ -13669,33 +13669,61 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
           // follows the siblings by construction). Only when the computed
           // ink is suspect (transparent or near-black); normal ink
           // (including the white .on state) is never touched.
+          // (v82: suspect now covers -webkit-text-fill-color too — light
+          // `color` with black/transparent fill also paints nothing, and
+          // the v81 recurrence slipped past the color-only audit.)
           try {
             const cs2 = getComputedStyle(o2);
-            const col2 = String(cs2.color || '');
-            const mm2 = /rgba?\(([^)]+)\)/.exec(col2);
-            let suspect = /transparent/i.test(col2);
-            if (mm2) {
-              const ps2 = mm2[1].split(',').map(s => parseFloat(s));
-              if (ps2.length >= 4 && ps2[3] < 0.05) suspect = true;
-              if ((ps2[0] + ps2[1] + ps2[2]) < 60) suspect = true;
-            }
+            const inkBad = (v) => {
+              const s = String(v || '');
+              if (/transparent/i.test(s)) return true;
+              const m = /rgba?\(([^)]+)\)/.exec(s);
+              if (!m) return false;
+              const ps = m[1].split(',').map(x => parseFloat(x));
+              if (ps.length >= 4 && ps[3] < 0.05) return true;
+              return (ps[0] + ps[1] + ps[2]) < 60;
+            };
+            let suspect = inkBad(cs2.color);
+            try { if (inkBad(cs2.webkitTextFillColor || cs2.getPropertyValue('-webkit-text-fill-color'))) suspect = true; } catch {}
             if (suspect) {
-              let ink = '#aebdd6';
+              let ink = '#aebdd6', fillInk = '#aebdd6';
               try {
                 const fsib = byId('fitBtn');
                 if (fsib) {
-                  const fc = String(getComputedStyle(fsib).color || '');
+                  const fcs = getComputedStyle(fsib);
+                  const fc = String(fcs.color || '');
                   if (/rgba?\(([^)]+)\)/.test(fc)) ink = fc;
+                  const ff = String(fcs.webkitTextFillColor || fcs.getPropertyValue('-webkit-text-fill-color') || '');
+                  fillInk = (/rgba?\(([^)]+)\)/.test(ff) && !inkBad(ff)) ? ff : ink;
                 }
               } catch {}
               try { o2.style.setProperty('color', ink, 'important'); } catch { try { o2.style.color = ink; } catch {} }
-              try { o2.style.setProperty('-webkit-text-fill-color', ink, 'important'); } catch {}
+              try { o2.style.setProperty('-webkit-text-fill-color', fillInk, 'important'); } catch { try { o2.style.setProperty('-webkit-text-fill-color', ink, 'important'); } catch {} }
             }
           } catch {}
           if (ds2 && o2.parentNode !== ds2) {
             const spec = (PILL_SPEC.find(s => s[1] === 'distSplit') || [])[2] || [];
             place(ds2, spec, 2, o2);
           }
+          // HARD-BAKED (v82 — permanent, do not remove): zero-width ghost —
+          // labelled and in place yet crushed to nothing (stuck inline
+          // flex/min-width from an old shell). Clear inline flex/min-width;
+          // if the content is still clipped (scrollWidth >> width — a
+          // width:0 tab renders ~22px, not <5px) while FIT renders
+          // full-size, floor the width at the content width so the tab
+          // always occupies its slot.
+          try {
+            if (o2.style) { o2.style.flex = ''; o2.style.minWidth = ''; }
+          } catch {}
+          try {
+            const r4 = o2.getBoundingClientRect();
+            if (r4.width < 5 || r4.width + 8 < (o2.scrollWidth || 0)) {
+              const f4 = byId('fitBtn');
+              const rw4 = f4 ? f4.getBoundingClientRect().width : 0;
+              const need4 = Math.max(rw4, o2.scrollWidth || 0);
+              if (need4 >= 20 && o2.style) o2.style.minWidth = Math.ceil(need4) + 'px';
+            }
+          } catch {}
           // HARD-BAKED (v79 — permanent, do not remove): the field ghost
           // looks perfect on paper (labelled, sized, in place) yet paints
           // nothing — a stuck render object from old shells/swaps. A
@@ -13713,6 +13741,10 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
                 try { fresh.title = o2.title; } catch {}
                 try { fresh.textContent = (o2.textContent || '').trim() || 'Organize'; } catch {}
                 try { if (typeof o2.onclick === 'function') fresh.onclick = o2.onclick; } catch {}
+                // HARD-BAKED (v82): carry the inline style across the swap —
+                // the v80 forced ink used to be discarded with the old node,
+                // reopening the ghost until a later audit re-healed it.
+                try { if (o2.style && o2.style.cssText) fresh.style.cssText = o2.style.cssText; } catch {}
                 try { o2.parentNode.replaceChild(fresh, o2); pillFreshSwapped = true; } catch {}
               }
             }
@@ -13732,11 +13764,13 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
     try {
       const o = document.getElementById('organizeBtn');
       // v78: audit the ghost too — present but unlabelled or zero-width.
+      // v82: "zero-width" renders ~22px (padding/min-content), not <5px —
+      // the reliable ghost sign is clipped content (scrollWidth >> width).
       let bad = !o;
       try {
         if (o && !bad) {
           const r = o.getBoundingClientRect();
-          if (!((o.textContent || '').trim()) || r.width < 5) bad = true;
+          if (!((o.textContent || '').trim()) || r.width < 5 || r.width + 8 < (o.scrollWidth || 0)) bad = true;
           else {
             // HARD-BAKED (v79 paint check + v80 near-black — permanent, do not
             // remove): box+label present yet nothing paints, or near-black
@@ -13750,12 +13784,33 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
                 if (ps.length >= 4 && ps[3] < 0.05) bad = true;
                 if ((ps[0] + ps[1] + ps[2]) < 60) bad = true;
               } else if (/transparent/i.test(col)) bad = true;
+              // HARD-BAKED (v82 — permanent, do not remove): the fill channel
+              // paints too — black/transparent -webkit-text-fill-color with a
+              // light `color` is invisible and passed the v80 audit.
+              if (!bad) {
+                try {
+                  const fill = String(cs.webkitTextFillColor || cs.getPropertyValue('-webkit-text-fill-color') || '');
+                  if (/transparent/i.test(fill)) bad = true;
+                  else {
+                    const mf = /rgba?\(([^)]+)\)/.exec(fill);
+                    if (mf) {
+                      const pf = mf[1].split(',').map(s => parseFloat(s));
+                      if (pf.length >= 4 && pf[3] < 0.05) bad = true;
+                      if ((pf[0] + pf[1] + pf[2]) < 60) bad = true;
+                    }
+                  }
+                } catch {}
+              }
               if (!bad && parseFloat(cs.opacity) < 0.05) bad = true;
               else if (!bad && String(cs.visibility) === 'hidden') bad = true;
             } catch {}
           }
         }
       } catch {}
+      // HARD-BAKED (v82): the repair budget counts CONSECUTIVE failures only
+      // — a healthy audit refills it, so boot-time transients can no longer
+      // spend the whole session's budget before a late break arrives.
+      if (!bad) pillRepairs = 0;
       if (bad) {
         if (pillRepairs >= 5) return false;
         pillRepairs++;
@@ -13768,6 +13823,11 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
     return true;
   };
   try { setTimeout(() => { try { pillAudit(); } catch {} }, 1500); } catch {}
+  // HARD-BAKED (v82 — permanent, do not remove): late-landing shell CSS can
+  // turn the ink black long after boot (the v81 recurrence) — re-audit at
+  // 6s and 20s too; audits are idempotent no-ops when healthy.
+  try { setTimeout(() => { try { pillAudit(); } catch {} }, 6000); } catch {}
+  try { setTimeout(() => { try { pillAudit(); } catch {} }, 20000); } catch {}
   // bottom pill "Tips" toggle: collapses only the tip rows, buttons always stay
   const tipsBtn = $('#tipsBtn');
   if (tipsBtn) tipsBtn.onclick = () => {
@@ -13778,17 +13838,21 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
     toast(tipsCollapsed ? 'Tips hidden — buttons stay' : 'Tips shown');
   };
   syncTipsBtn();
-  // book-tab equal widths: any label swap re-measures (own style.width
-  // sets are attribute mutations, so they never retrigger this observer)
+  // book-tab equal widths: any label swap re-measures. (v82: the observer
+  // also watches class/style attribute changes so late ink breaks re-audit;
+  // syncHbTabs still runs only on structural changes — its own style.width
+  // writes are attribute mutations and must not retrigger it into a loop.
+  // Audit-triggered repairs are idempotent no-ops once healed.)
   try {
     const hbRow = document.querySelector('#hintBar .hb-btns');
     if (hbRow && !hbRow.dataset.wobs) {
       hbRow.dataset.wobs = '1';
       let queued = false;
-      new MutationObserver(() => {
+      new MutationObserver((recs) => {
         if (queued) return; queued = true;
-        requestAnimationFrame(() => { queued = false; try { pillAudit(); } catch {} try { syncHbTabs(); } catch {} });
-      }).observe(hbRow, { childList: true, characterData: true, subtree: true });
+        const structural = (recs || []).some(r => r.type === 'childList' || r.type === 'characterData');
+        requestAnimationFrame(() => { queued = false; try { pillAudit(); } catch {} if (structural) { try { syncHbTabs(); } catch {} } });
+      }).observe(hbRow, { childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style'], subtree: true });
     }
   } catch {}
   try { syncHbTabs(); } catch {}

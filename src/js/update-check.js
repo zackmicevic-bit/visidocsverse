@@ -44,7 +44,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, runningWebVersion, stageBundleToDisk } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.81';
+export const APP_VERSION = '1.0.82';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -294,7 +294,11 @@ function pillDiagHtml() {
             try { runv = String(window.__runningWebVersion || '(baked)'); } catch { runv = '?'; }
             geom += ` ${cssSwapped ? 'swapped-css' : 'shell-css'} runv=${runv}`;
           } catch {}
-          geom += ` · ORG@x${Math.round(r.left)} fitR${rf ? Math.round(rf.right) : '?'} isoL${rq ? Math.round(rq.left) : '?'} vis=${cs.visibility} op=${cs.opacity} col=${cs.color}${cover}`;
+          // HARD-BAKED (v82): fill channel in telemetry — light col with
+          // black/transparent fill paints nothing and was unreported.
+          let fillv = '';
+          try { fillv = String(cs.webkitTextFillColor || cs.getPropertyValue('-webkit-text-fill-color') || ''); } catch {}
+          geom += ` · ORG@x${Math.round(r.left)} fitR${rf ? Math.round(rf.right) : '?'} isoL${rq ? Math.round(rq.left) : '?'} vis=${cs.visibility} op=${cs.opacity} col=${cs.color} fill=${fillv}${cover}`;
         } catch {}
       }
     } catch {}
@@ -306,7 +310,7 @@ function pillDiagHtml() {
     try {
       if (org && !needsFix) {
         const r0 = org.getBoundingClientRect();
-        if (!((org.textContent || '').trim()) || r0.width < 5) needsFix = true;
+        if (!((org.textContent || '').trim()) || r0.width < 5 || r0.width + 8 < (org.scrollWidth || 0)) needsFix = true;
         else {
           // HARD-BAKED (v79 paint check + v80 near-black — permanent, do not
           // remove): the field ghost is rgb(0,0,0) ink on a dark tab.
@@ -319,6 +323,23 @@ function pillDiagHtml() {
               if (ps0.length >= 4 && ps0[3] < 0.05) needsFix = true;
               if ((ps0[0] + ps0[1] + ps0[2]) < 60) needsFix = true;
             } else if (/transparent/i.test(col0)) needsFix = true;
+            // HARD-BAKED (v82 — permanent, do not remove): fill channel —
+            // black/transparent -webkit-text-fill-color paints nothing even
+            // with light `color`; mirror of app.js pillAudit.
+            if (!needsFix) {
+              try {
+                const fill0 = String(cs0.webkitTextFillColor || cs0.getPropertyValue('-webkit-text-fill-color') || '');
+                if (/transparent/i.test(fill0)) needsFix = true;
+                else {
+                  const mf0 = /rgba?\(([^)]+)\)/.exec(fill0);
+                  if (mf0) {
+                    const pf0 = mf0[1].split(',').map(s => parseFloat(s));
+                    if (pf0.length >= 4 && pf0[3] < 0.05) needsFix = true;
+                    if ((pf0[0] + pf0[1] + pf0[2]) < 60) needsFix = true;
+                  }
+                }
+              } catch {}
+            }
             if (!needsFix && parseFloat(cs0.opacity) < 0.05) needsFix = true;
             else if (!needsFix && String(cs0.visibility) === 'hidden') needsFix = true;
           } catch {}
