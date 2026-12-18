@@ -733,13 +733,24 @@
      (The old solo-Tips absolute ride is gone: Tips now hangs first in this row.) */
   #hintBar .hb-sep { color:var(--mut); opacity:.55; font-size:12.1px; user-select:none; -webkit-user-select:none; }
   #hintBar .hb-sep.thick { opacity:1; font-size:15.4px; font-weight:900; }
-  #hintBar .hb-tips { font-size:11.55px; display:flex; flex-direction:column; align-items:stretch; gap:0; max-width:100%; width:100%; margin-top:7px; }
+  #hintBar .hb-tips { font-size:11.55px; display:flex; flex-direction:column; align-items:stretch; gap:4px; max-width:100%; width:100%; margin-top:7px; }
   #hintBar.notips { gap:0; } /* tips collapse must not shrink either pill: the inter-partition gap dies with the rows */
   #hintBar.notips .hb-tips { display:flex; visibility:hidden; height:0; min-height:0; overflow:hidden; margin:0; padding-top:0; padding-bottom:0; border-top-width:0; border-bottom-width:0; gap:0; box-shadow:none; backdrop-filter:none; -webkit-backdrop-filter:none; pointer-events:none; } /* tips collapsed: rows keep their full width contribution (both pills hold width) but take zero height and paint nothing — buttons row stays */
-  .hb-tiprow { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; white-space:normal; text-align:left; line-height:1.5; } /* justified + distributed: phrases spread edge-to-edge across the pill in both modes */
-  .tt-w { color:#e6edfa; } .tt-g { color:var(--sun); } .tt-sep { color:var(--mut); margin:0 5px; }
+  .hb-tiprow { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; white-space:normal; text-align:center; line-height:1.55; color:#93a5c0; } /* tight centered phrases (enterprise chip rows): no edge-to-edge spread, the pill hugs the widest row */
+  .tt-w { color:#e6edfa; } .tt-g { color:var(--sun); } .tt-sep { color:rgba(255,190,90,.5); margin:0 7px; font-size:10px; user-select:none; -webkit-user-select:none; }
+  /* enterprise action chips, kept tight: slate = tt-w, gold = tt-g (same alternation as the plain accent spans, which legacy/custom tip texts still use) */
+  .tt-ph { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+  .tt-chip { display:inline-flex; align-items:center; padding:0 7px 1px; border:1px solid; border-radius:6px; font-size:11px; font-weight:600; line-height:1.5; letter-spacing:.01em; white-space:nowrap; }
+  .tt-chip.tt-w { color:#d7e3f5; background:rgba(125,150,195,.10); border-color:rgba(150,175,220,.32); }
+  .tt-chip.tt-g { color:#ffb84d; background:rgba(255,170,60,.09); border-color:rgba(255,180,80,.55); }
+  .tt-lead { color:#f2f6ff; font-weight:700; }
   body.light-canvas .tt-w { color:#233044; }
   body.light-canvas .tt-g { color:#8a6a1f; }
+  body.light-canvas .hb-tiprow { color:#5a6b8c; }
+  body.light-canvas .tt-sep { color:rgba(150,100,10,.55); }
+  body.light-canvas .tt-chip.tt-w { color:#1f2c47; background:rgba(35,80,180,.08); border-color:rgba(35,80,180,.35); }
+  body.light-canvas .tt-chip.tt-g { color:#8a5a00; background:rgba(255,170,60,.14); border-color:rgba(180,120,20,.55); }
+  body.light-canvas .tt-lead { color:#1a2a4a; }
   /* (bottom-pill logo retired — the emblem now sits in the top title) */
   #isoBtn, #autoBtn, #fitBtn, #simpleOrbBtn, #simpleOrb2Btn, #triOrbBtn, #docIconBtn, #vividBtn, #tipsBtn, #hvBtn { background:var(--hbtabbg, rgba(10,15,24,.85)); color:#e6edfa; border:1px solid rgba(140,170,220,.45); border-top:none; border-radius:0 0 9px 9px; padding:7px 12px 4px; font-size:12.1px; cursor:pointer; white-space:nowrap; text-align:center; box-sizing:border-box; }
   #hvBtn { padding-left:4px; padding-right:4px; } /* v31: Hover-peek tab a touch narrower (kept) */
@@ -784,9 +795,9 @@
      natural width with the same edge padding as every other tab; the frame
      wraps them, divider off-center. Excluded from the JS width equalization
      below so it never stretches or squeezes. */
-  /* tab labels read in caps (Tips keeps its own casing): transform only, so
-     button text, titles and JS wiring stay exactly as they are. */
-  #hintBar #returnBtn, #hintBar .hb-btns > button:not(#tipsBtn), #hintBar .hb-btns > .splitab > button { text-transform:uppercase; }
+  /* Return reads in caps (letter-spaced medallion); the function-row labels
+     keep their source casing. Transform only — button text and wiring unchanged. */
+  #hintBar #returnBtn { text-transform:uppercase; }
   /* pills are hand-draggable by any blank background (grab hand); controls keep their own cursors */
   #tabBar, #hintBar { cursor:grab; }
   #tabBar button, #hintBar button, #tabBar input, #hintBar input { cursor:pointer; }
@@ -1716,6 +1727,10 @@
   #hintBar.lux .hb-tips .tt-w { color:#EDE0C6; }
   #hintBar.lux .hb-tips .tt-g { color:#E8C97A; }
   #hintBar.lux .hb-tips .tt-sep { color:rgba(226,201,155,.5); }
+  #hintBar.lux .hb-tips .tt-chip.tt-w { border-color:rgba(226,201,155,.35); background:rgba(226,201,155,.07); }
+  #hintBar.lux .hb-tips .tt-chip.tt-g { border-color:rgba(255,220,150,.6); background:rgba(255,205,110,.10); }
+  #hintBar.lux .hb-tiprow { color:rgba(237,224,198,.75); }
+  #hintBar.lux .hb-tips .tt-lead { color:#FFF3D6; }
   /* bottom pill function keys: raised 3D gold (standalone tabs lift themselves; split pairs lift as one frame) */
   #hintBar.lux #tipsBtn, #hintBar.lux #hvBtn {
     background:linear-gradient(180deg, rgba(34,40,52,.85) 0%, rgba(16,19,25,.85) 100%);
@@ -1810,7 +1825,7 @@
   }
   #hintBar .hb-btns { padding:0 30px 5px 14px; } /* top padding 0 (was 6px): lifts the whole tab row so the open tab tops cross the partition's top line — the bottom-pill mirror of the top pill's book tabs, whose faces sit 1px proud of the pill edge */
   #hintBar .hb-btns > button:not(.glassDot):not(.luxDot), #hintBar .hb-btns > .splitab { position:relative; top:-2px; } /* final 2px: tab tops sit 1px above the partition's outer top (1px border), matching the top pill's 1px tab stagger; relative (not transform) so the lux hover lifts compose */
-  #hintBar .hb-tips { margin-top:0; padding:5px 14px 6px 10px; } /* shaved 20px total (30→14 right, 14→10 left): the tips set the shell width, so this narrows both pills by 20px */
+  #hintBar .hb-tips { margin-top:0; padding:5px 10px 6px 10px; } /* tight: right shaved 14→10 for the compact chip rows — the tips set the shell width, so this narrows both pills */
   body.light-canvas #hintBar .hb-btns, body.light-canvas #hintBar .hb-tips {
     background:
       linear-gradient(115deg, rgba(255,255,255,.05), rgba(255,255,255,.01) 30%, rgba(255,255,255,0) 48%, rgba(255,255,255,.02) 74%, rgba(255,255,255,.04)),
@@ -1878,6 +1893,29 @@
   body.dropping #hintBar .hb-btns, body.dropping #hintBar .hb-tips { border-color:var(--acc); }
   /* collapsed-tips zero-height must beat every skin (lux/light-canvas/noglass re-assert borders/shadows later in the cascade) */
   #hintBar.lux.notips .hb-tips, body.light-canvas #hintBar.notips .hb-tips, #hintBar.noglass.notips .hb-tips { border-top-width:0; border-bottom-width:0; box-shadow:none; backdrop-filter:none; -webkit-backdrop-filter:none; background:none; background-image:none; }
+  /* ---- bottom buttons row: enterprise chip treatment (same language as the tips chips) ----
+     Hanging book-tabs become tight enclosed chips/groups inside the partition;
+     buttons, order, states and wiring unchanged. Light/lux skins keep their
+     colors via their higher-specificity rules (explicit light overrides below). */
+  #hintBar .hb-btns { margin-top:0; padding:4px 30px 5px 14px; align-items:center; }
+  #hintBar .hb-btns > button:not(.glassDot):not(.luxDot), #hintBar .hb-btns > .splitab { top:0; }
+  #hintBar #tipsBtn, #hintBar #hvBtn { border-top:1px solid rgba(150,175,220,.35); border-radius:8px; padding:3px 10px 4px; }
+  #hintBar #tipsBtn:not(.open), #hintBar #hvBtn:not(.on) { background:rgba(125,150,195,.10); border-color:rgba(150,175,220,.32); color:#d7e3f5; }
+  #hintBar #tipsBtn:not(.open):hover, #hintBar #hvBtn:not(.on):hover { background:rgba(95,157,255,.22); border-color:rgba(150,175,220,.55); }
+  #hintBar #tipsBtn.open { border-color:#ff5b5b; }
+  #hintBar #hvBtn.on { border-color:rgba(95,157,255,.85); background:rgba(95,157,255,.30); color:#fff; box-shadow:0 0 8px rgba(95,157,255,.45); }
+  body.light-canvas #hintBar #tipsBtn:not(.open), body.light-canvas #hintBar #hvBtn:not(.on) { background:rgba(35,80,180,.08); border-color:rgba(35,80,180,.35); color:#1f2c47; }
+  body.light-canvas #hintBar #tipsBtn:not(.open):hover, body.light-canvas #hintBar #hvBtn:not(.on):hover { background:rgba(35,80,180,.18); border-color:rgba(35,80,180,.55); }
+  body.light-canvas #hintBar #hvBtn.on { background:rgba(35,80,180,.16); border-color:rgba(35,80,180,.75); color:#1a2a4a; box-shadow:0 0 8px rgba(35,80,180,.35); }
+  #hintBar .hb-btns > .splitab { border-top:1px solid rgba(150,175,220,.35); border-radius:8px; border-color:rgba(150,175,220,.35); align-items:center; }
+  #hintBar .hb-btns > .splitab > button { padding:3px 9px 4px; }
+  #hintBar .hb-btns > .splitab > button.split-l { padding-left:11px; border-right-color:rgba(140,170,220,.18); }
+  #hintBar .hb-btns > .splitab > button.split-m { border-right-color:rgba(140,170,220,.18); }
+  #hintBar .hb-btns > .splitab > button.split-r { padding-right:11px; }
+  #hintBar .hb-btns > .splitab:has(> #docIconBtn) > button.split-l { border-right-color:rgba(140,170,220,.45); }
+  #hintBar .hb-btns > .splitab > button.on { margin:1px 3px; border-radius:6px; background:rgba(95,157,255,.45); color:#fff; box-shadow:none; }
+  body.light-canvas #hintBar .hb-btns > .splitab > button.on { background:rgba(35,80,180,.80); color:#fff; }
+  #hintBar.lux .hb-btns > .splitab > button.on { background:rgba(226,201,155,.28); color:#FFF3D6; }
   /* tether tint palette: 12 swatches in two rows of six */
   #tePal { display:grid; grid-template-columns:repeat(12, 1fr); gap:4px; margin:8px 2px 2px; }
   .tesw { aspect-ratio:1/1; border-radius:6px; border:1px solid rgba(255,255,255,.28); background:var(--sw); cursor:pointer; padding:0; min-width:0; }

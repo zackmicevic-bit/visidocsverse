@@ -4244,9 +4244,9 @@ const DEFAULT_HELP = {
   ungrounded: 'Ungrounded documents are the files no theme grounds — leftovers that carry none of the distilled ideas strongly enough to be members. Each one still rides on exactly one theme orb: the theme whose terms hit its text hardest, or the largest theme when nothing hits. The UNGROUNDED section lists those guests below the grounded members — same rows, same clicks. Think: "which theme does this leftover resemble most?" In short: ungrounded files fan in from nowhere and park with the theme they resemble most.',
   files: 'Your files stay right where they are.\n\nWhen you add a file or folder to Visi|Docsverse, the app never moves, copies, or alters your original files on your hard drive.\n\nInstead, it simply creates a lightweight visual duplicate (a "rendered clone") inside the canvas so you can map, explore, and connect your documents without touching your original work.',
   search: 'Searches across documents — it finds which file(s) in the project/verse match, so you can quickly jump to a different doc.',
-  tip1: '<span class="tt-w">drag empty space to pan</span><span class="tt-sep">·</span><span class="tt-g">drag a body to rotate</span><span class="tt-sep">·</span><span class="tt-w">alt-drag a body to move it</span><span class="tt-sep">·</span><span class="tt-g">wheel to zoom</span><span class="tt-sep">·</span><span class="tt-w">alt+↑/↓ zooms</span>',
-  tip2: '<span class="tt-g">click a body to find it in the inventory</span><span class="tt-sep">·</span><span class="tt-w">click empty space to release</span><span class="tt-sep">·</span><span class="tt-g">double click empty space to (re)center</span><span class="tt-sep">·</span><span class="tt-w">shift-drag to box-select</span><span class="tt-sep">—</span><span class="tt-w">Del deletes selection</span><span class="tt-sep">·</span><span class="tt-g">right-click to delete</span>',
-  tip3: '<span class="tt-g">main view : right-click -hold a body to preview its document</span><span class="tt-sep">·</span><span class="tt-w">quick right-click opens its menu</span><span class="tt-sep">·</span><span class="tt-w">release to close, or pin it with the row&rsquo;s 👁</span>',
+  tip1: '<span class="tt-ph"><span class="tt-chip tt-w">drag empty space</span>to pan</span><span class="tt-sep">·</span><span class="tt-ph"><span class="tt-chip tt-g">drag a body</span>to rotate</span><span class="tt-sep">·</span><span class="tt-ph"><span class="tt-chip tt-w">alt+drag</span>to move</span><span class="tt-sep">·</span><span class="tt-ph"><span class="tt-chip tt-g">wheel</span>to zoom</span><span class="tt-sep">·</span><span class="tt-ph"><span class="tt-chip tt-w">alt+↑/↓</span>zooms</span>',
+  tip2: '<span class="tt-ph"><span class="tt-chip tt-g">click body</span>to locate in inventory</span><span class="tt-sep">·</span><span class="tt-ph"><span class="tt-chip tt-w">click empty space</span>to release</span><span class="tt-sep">·</span><span class="tt-ph"><span class="tt-chip tt-g">double-click</span>to (re)center</span><span class="tt-sep">·</span><span class="tt-ph"><span class="tt-chip tt-w">shift+drag</span>box-select</span><span class="tt-sep">·</span><span class="tt-ph"><span class="tt-chip tt-w">Del</span>deletes</span><span class="tt-sep">·</span><span class="tt-ph"><span class="tt-chip tt-g">right-click</span>deletes</span>',
+  tip3: '<span class="tt-ph"><span class="tt-lead">Main view:</span>right-click-hold to preview document</span><span class="tt-sep">·</span><span class="tt-ph">quick right-click opens menu</span><span class="tt-sep">·</span><span class="tt-ph">release to close, or pin with the row action</span>',
   ovNoCanvas: 'Every canvas is closed. Click + in the top bar to start a fresh canvas, or open Open Project to load a master file from your computer.',
   ovThematic: 'Click a theme body to inspect its concepts and grounded bodies.',
   ovThematicEmpty: 'No shared concepts to distill yet — add documents with overlapping vocabulary.',
@@ -4300,6 +4300,23 @@ try {
   const OLD_TIP2 = '<span class="tt-g">click a body for sun</span><span class="tt-sep">·</span><span class="tt-w">click empty space to release</span><span class="tt-sep">·</span><span class="tt-g">double click empty space to (re)center</span><span class="tt-sep">·</span><span class="tt-w">shift-drag to box-select</span><span class="tt-sep">—</span><span class="tt-w">Del deletes selection</span><span class="tt-sep">·</span><span class="tt-g">right-click to delete</span>';
   const stored0c = JSON.parse(localStorage.getItem('visidocsverse.help') || '{}');
   if (stored0c && stored0c.tip2 === OLD_TIP2) { helpTexts.tip2 = DEFAULT_HELP.tip2; saveHelp(); }
+} catch { /* fresh prefs */ }
+// enterprise chip restyle (2026-12-18): installs carrying the pre-chip stored
+// defaults get the chip defaults, unless they customized the wording
+try {
+  const OLD_TIPC1 = '<span class="tt-w">drag empty space to pan</span><span class="tt-sep">·</span><span class="tt-g">drag a body to rotate</span><span class="tt-sep">·</span><span class="tt-w">alt-drag a body to move it</span><span class="tt-sep">·</span><span class="tt-g">wheel to zoom</span><span class="tt-sep">·</span><span class="tt-w">alt+↑/↓ zooms</span>';
+  const stored0d = JSON.parse(localStorage.getItem('visidocsverse.help') || '{}');
+  if (stored0d && stored0d.tip1 === OLD_TIPC1) { helpTexts.tip1 = DEFAULT_HELP.tip1; saveHelp(); }
+} catch { /* fresh prefs */ }
+try {
+  const OLD_TIPC2 = '<span class="tt-g">click a body to find it in the inventory</span><span class="tt-sep">·</span><span class="tt-w">click empty space to release</span><span class="tt-sep">·</span><span class="tt-g">double click empty space to (re)center</span><span class="tt-sep">·</span><span class="tt-w">shift-drag to box-select</span><span class="tt-sep">—</span><span class="tt-w">Del deletes selection</span><span class="tt-sep">·</span><span class="tt-g">right-click to delete</span>';
+  const stored0e = JSON.parse(localStorage.getItem('visidocsverse.help') || '{}');
+  if (stored0e && stored0e.tip2 === OLD_TIPC2) { helpTexts.tip2 = DEFAULT_HELP.tip2; saveHelp(); }
+} catch { /* fresh prefs */ }
+try {
+  const OLD_TIPC3 = '<span class="tt-g">main view : right-click -hold a body to preview its document</span><span class="tt-sep">·</span><span class="tt-w">quick right-click opens its menu</span><span class="tt-sep">·</span><span class="tt-w">release to close, or pin it with the row&rsquo;s 👁</span>';
+  const stored0f = JSON.parse(localStorage.getItem('visidocsverse.help') || '{}');
+  if (stored0f && stored0f.tip3 === OLD_TIPC3) { helpTexts.tip3 = DEFAULT_HELP.tip3; saveHelp(); }
 } catch { /* fresh prefs */ }
 } catch { /* fresh prefs */ }
 function helpEditAllowed() {
