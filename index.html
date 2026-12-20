@@ -517,6 +517,9 @@ try {
       try { clearTimeout(timer); } catch (e) {}
       try { window.removeEventListener('message', onMsg); } catch (e) {}
       if (!dead) return;
+      // False-positive guard: if the module already proved the store healthy
+      // (or finished booting), a slow pre-probe timeout must not paint over it.
+      try { if (window.__storeProbeOk || window.__bootDone || window.__visidocsverse) return; } catch (e) {}
       try { window.__storeWedgePre = true; } catch (e) {}
       try { document.title = 'VisiDocsVerse [STORE WEDGED]'; } catch (e) {}
       try {
