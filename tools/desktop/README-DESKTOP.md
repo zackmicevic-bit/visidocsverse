@@ -57,8 +57,9 @@ node strip-dev.mjs            # REQUIRED: removes the DEV pane (cloud backup +
 
 (`index.html` is the `<body>` fragment Perchance wraps — for the desktop shell
 serve it as-is; the app boots `src/app.js` as a module. No secrets are
-embedded and nothing phones home: licensing is a local key-file check,
-intake libraries are vendored in `src/vendor/`, storage is device-local.)
+embedded; licensing activates against Dodo Payments online (then cached
+locally), intake libraries are vendored in `src/vendor/`, storage is
+device-local.)
 
 `strip-dev.mjs` deletes every `DEV-ONLY` range from `dist/index.html` and
 `dist/src/app.js` (the whole DEV pane plus cloud push, the DEV-pane
@@ -161,15 +162,11 @@ Artifacts land in `src-tauri/target/<triple>/release/bundle/{dmg,nsis,msi}/`.
   7+7 days with no successful check, then lock until online. Hand-edited
   caches fail closed without deleting. Needs internet for activation + the
   weekly ping (plain `fetch`; inside Tauri it falls back to the http
-  plugin's fetch, which is not bound by WebView CORS). OFFLINE key FILE
-  (ECDSA P-256, local-only, no network) is LEGACY: tried only when no Dodo
-  subscription cache has ever existed on the machine, so it cannot bypass
-  an expired/cancelled subscription. Stop issuing key files for subscribers.
-- Mint offline key files with `node src/tools/desktop/make-key.mjs gen`
-  (once — keep the private half OFF the repo, encrypted drive / password
-  manager) and `node make-key.mjs sign <private.json> <buyer@email>
-  [issued]`. To rotate: generate a new pair, swap the public block,
-  re-issue files. Dodo Payments products/keys are managed in the Dodo
+  plugin's fetch, which is not bound by WebView CORS). The legacy offline
+  ECDSA key-file path was removed in 1.0.84 (no keyfile-only sales ever
+  existed); stale keyfile caches are purged on boot by
+  `clearDevLicenseCaches()`.
+- Dodo Payments products/keys are managed in the Dodo
   dashboard (no tooling needed here); activation counts are tracked there
   (License Key entitlement: Automatic fulfillment, activations limit 1,
   license length "No expiration" for subscription products, attached to the
@@ -180,9 +177,6 @@ Artifacts land in `src-tauri/target/<triple>/release/bundle/{dmg,nsis,msi}/`.
   activation limit. Offline/refused deactivations fail closed (local
   activation kept). Re-activating the same machine later consumes a new
   instance, as Dodo intended — dashboard instance lists stay meaningful.
-- Seat limit for key files is honor-system: a key file says who it belongs
-  to, but nothing phones home, so one file *can* be shared —
-  price/support accordingly.
 - `LICENSE.enforceOnWeb` in `src/license.js` gates the web preview too;
   ship it `false` so only desktop shells gate.
 - Client-side checks are bypassable — treat as casual licensing, not DRM.

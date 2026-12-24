@@ -15,9 +15,8 @@
 //
 // Browser-native port (no Node): WebCrypto replaces `crypto`, localStorage
 // replaces the OS app-dir file (the Tauri WebView persists it in the app
-// profile, same as the vault). The pre-existing fully-offline ECDSA key-file
-// path in license.js is legacy-only: it is tried only when no Dodo
-// subscription cache has ever existed on the machine.
+// profile, same as the vault). The legacy fully-offline ECDSA key-file
+// path was removed in 1.0.84; stale keyfile caches are purged below.
 //
 // Casual licensing, not DRM: everything a user needs to run is on their
 // machine, by design. The HMAC only proves the cache wasn't hand-edited;
@@ -241,13 +240,13 @@ export function clearDevLicenseCaches() {
   try {
     if (typeof localStorage === 'undefined') return removed;
     // 1. pre-rename legacy keys (kept migrating by mvLs — drop the stragglers)
-    for (const k of ['docuverse.license.v1', 'docuverse.lemon.v1', 'docuverse.dodo.v1']) {
+    for (const k of ['visidocsverse.license.v1', 'docuverse.license.v1', 'docuverse.lemon.v1', 'docuverse.dodo.v1']) {
       try {
         if (localStorage.getItem(k) != null) { localStorage.removeItem(k); removed.push(k); }
       } catch {}
     }
     // 2. any dev/test-named license key that is not one of the real caches
-    const real = new Set([DODO.cacheKey, 'visidocsverse.license.v1']);
+    const real = new Set([DODO.cacheKey]);
     try {
       const victims = [];
       for (let i = 0; i < localStorage.length; i++) {
