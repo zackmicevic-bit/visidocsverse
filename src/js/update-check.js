@@ -243,77 +243,23 @@ function whatsNewHtml(info) {
   } catch { return ''; }
 }
 
-// Field diagnostic (v77): the invisible-ORGANIZE reports persist on at least
-// one machine despite a preview-verified repair, so the manual result modal —
-// the one screen reachable once current — reports the pill's actual DOM state
-// and attempts the repair live. One screenshot of this popup then names the
-// cause (absent vs hidden vs unwired vs repaired).
+// Silent pill repair (v77/v80 machinery; popup display text removed
+// 2026-12-27 by owner request, v85 recut): the manual result modal used
+// to print a backend telemetry line about the ORGANIZE pill at its foot;
+// the owner asked for that text out of the version pane. The DETECTION +
+// REPAIR below stays hard-baked (BUILD-RELEASE §8): a ghost ORGANIZE
+// (missing / hidden / unlabelled / clipped / transparent / near-black or
+// pale ink in the color OR fill channel) still triggers pillAudit() when
+// the popup opens — it just no longer narrates itself.
 function pillDiagHtml() {
   try {
-    const row = document.querySelector('#hintBar .hb-btns');
-    const btns = row ? [...row.querySelectorAll('button')] : [];
     const org = document.getElementById('organizeBtn');
-    const fit = document.getElementById('fitBtn');
-    const state = !org ? 'absent from the page'
-      : (org.hidden ? 'in the page but hidden' : ((org.offsetParent === null) ? 'in the page but not shown' : 'present and shown'));
-    // v78: geometry pinpoints "present but invisible" — size, label, parent.
-    // HARD-BAKED (v79+ — permanent field telemetry, do not remove): plus
-    // duplicate-id counts, screen positions, cover stack, paint style — a
-    // labelled full-size button in the right parent can only be invisible
-    // if it paints transparent, is covered, or lives in a duplicate
-    // structure. One screenshot of this line settles which.
-    let geom = '';
-    try {
-      if (org) {
-        const r = org.getBoundingClientRect();
-        const p = org.parentNode;
-        const sibs = p ? [...p.children].indexOf(org) : -1;
-        geom = ` · ORG ${((org.textContent || '').trim()) ? 'labelled' : 'UNLABELLED'} ${Math.round(r.width)}x${Math.round(r.height)} in ${(p && p.id) ? '#' + p.id : '?'}[${sibs}]`;
-        try {
-          geom += ` · ids distSplit x${document.querySelectorAll('#distSplit').length} · organizeBtn x${document.querySelectorAll('#organizeBtn').length} · hintBar x${document.querySelectorAll('#hintBar').length}`;
-        } catch {}
-        try {
-          const f = document.getElementById('fitBtn'), q = document.getElementById('isoBtn');
-          const rf = f ? f.getBoundingClientRect() : null, rq = q ? q.getBoundingClientRect() : null;
-          const cs = getComputedStyle(org);
-          let cover = '';
-          try {
-            const stack = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2) || [];
-            cover = ` cover=[${stack.filter(e => e !== org).slice(0, 3).map(e => (e.id ? '#' + e.id : ((e.className && typeof e.className === 'string' && e.className.split(' ')[0]) ? '.' + e.className.split(' ')[0] : (e.tagName || '?')))).join(' ')}]`;
-          } catch {}
-          // HARD-BAKED (v80 — permanent, do not remove): sibling-ink
-          // control + swap proof — is black organize-specific, and is the
-          // bundle actually swapped in (vs shell's own files)?
-          try {
-            const f2 = document.getElementById('fitBtn');
-            if (f2) geom += ` fitCol=${getComputedStyle(f2).color}`;
-          } catch {}
-          try {
-            const cssSwapped = !!document.getElementById('vdl-swapped-style');
-            let runv = '';
-            try { runv = String(window.__runningWebVersion || '(baked)'); } catch { runv = '?'; }
-            geom += ` ${cssSwapped ? 'swapped-css' : 'shell-css'} runv=${runv}`;
-          } catch {}
-          // HARD-BAKED (v82): fill channel in telemetry — light col with
-          // black/transparent fill paints nothing and was unreported.
-          let fillv = '';
-          try { fillv = String(cs.webkitTextFillColor || cs.getPropertyValue('-webkit-text-fill-color') || ''); } catch {}
-          geom += ` · ORG@x${Math.round(r.left)} fitR${rf ? Math.round(rf.right) : '?'} isoL${rq ? Math.round(rq.left) : '?'} vis=${cs.visibility} op=${cs.opacity} col=${cs.color} fill=${fillv}${cover}`;
-        } catch {}
-      }
-    } catch {}
-    let fix = '';
-    // HARD-BAKED (v78+ — permanent, do not remove): repair triggers not
-    // just when missing/hidden, but when present yet unlabelled or
-    // zero-width (the field's "present and shown" ghost).
     let needsFix = (!org || org.hidden || org.offsetParent === null);
     try {
       if (org && !needsFix) {
         const r0 = org.getBoundingClientRect();
         if (!((org.textContent || '').trim()) || r0.width < 5 || r0.width + 8 < (org.scrollWidth || 0)) needsFix = true;
         else {
-          // HARD-BAKED (v79 paint check + v80 near-black — permanent, do not
-          // remove): the field ghost is rgb(0,0,0) ink on a dark tab.
           try {
             const cs0 = getComputedStyle(org);
             const col0 = String(cs0.color || '');
@@ -359,14 +305,9 @@ function pillDiagHtml() {
         if (typeof vx.pillAudit === 'function') vx.pillAudit();
         else if (typeof vx.reconcilePillDom === 'function') vx.reconcilePillDom();
       } catch {}
-      try {
-        const o2 = document.getElementById('organizeBtn');
-        fix = (o2 && !o2.hidden && o2.offsetParent !== null) ? ' — fixed just now' : ' — auto-fix did not take';
-      } catch { fix = ' — auto-fix did not take'; }
     }
-    const wired = (fit && typeof fit.onclick === 'function') ? 'wired' : 'NOT wired';
-    return `<div class="ucm-ver">Pill check: ${btns.length} buttons · ORGANIZE ${state}${fix} · pill buttons ${wired}.${geom}</div>`;
-  } catch { return ''; }
+  } catch {}
+  return '';
 }
 
 function placeUpdateBanner() {  const b = document.getElementById('updateBanner');
