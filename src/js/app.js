@@ -1284,7 +1284,11 @@ try {
     if (typeof ui.spinSpeed === 'number' && ui.spinSpeed >= 0 && ui.spinSpeed <= 100) spinSpeed = ui.spinSpeed;
     if (typeof ui.compressScale === 'number' && ui.compressScale >= 0.2 && ui.compressScale <= 1) compressScale = ui.compressScale;
     if (typeof ui.compressLast === 'number' && ui.compressLast >= 0.2 && ui.compressLast <= 1) compressLast = ui.compressLast;
-    if (typeof ui.bgShade === 'number' && ui.bgShade >= 0 && ui.bgShade <= 1) bgShade = ui.bgShade;
+    // OPEN DEFAULT — dark, always (owner rule 2026-12-27, v1.0.86): the saved
+    // shade is deliberately NOT restored on open; bgShade keeps its dark
+    // default (1). Light stays available in-session (mode button / shade
+    // slider) and saveUi still records it, but every open starts dark.
+    // (bgShadePreLux below still restores only the luxury-off target.)
     if (typeof ui.bgShadePreLux === 'number' && ui.bgShadePreLux >= 0 && ui.bgShadePreLux <= 1) bgShadePreLux = ui.bgShadePreLux;
     if (typeof ui.glow === 'number' && ui.glow >= 0 && ui.glow <= 2) glowScale = ui.glow;
     if (typeof ui.glowLast === 'number' && ui.glowLast > 0 && ui.glowLast <= 2) glowLast = ui.glowLast;
