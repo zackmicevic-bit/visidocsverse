@@ -44,7 +44,7 @@
 import { WEB_VERSION, WEB_LOADER_ENABLED, parseWebRelease, isNewerWebVersion, loaderBackend, neutralinoPresent, runningWebVersion, stageBundleToDisk } from './web-loader.js';
 
 // Current installed shell version. Keep in sync with tauri.conf.json on release.
-export const APP_VERSION = '1.0.84';
+export const APP_VERSION = '1.0.85';
 // Web UI version (single source: web-loader.js) — re-exported so the app
 // keeps one import path via update-check.js.
 export { WEB_VERSION };
@@ -342,6 +342,13 @@ function pillDiagHtml() {
             }
             if (!needsFix && parseFloat(cs0.opacity) < 0.05) needsFix = true;
             else if (!needsFix && String(cs0.visibility) === 'hidden') needsFix = true;
+            // light-on-light (2026-12-27, mirror of app.js pillAudit): pale ink
+            // surviving a flip to light mode paints nothing on the white tab.
+            if (!needsFix && document.body.classList.contains('light-canvas') && org && !org.classList.contains('on')) {
+              const paleSum0 = (v) => { const m = /rgba?\(([^)]+)\)/.exec(String(v || '')); if (!m) return false; const p = m[1].split(',').map(s => parseFloat(s)); return (p[0] + p[1] + p[2]) > 480; };
+              if (paleSum0(col0)) needsFix = true;
+              else { try { if (paleSum0(cs0.webkitTextFillColor || cs0.getPropertyValue('-webkit-text-fill-color'))) needsFix = true; } catch {} }
+            }
           } catch {}
         }
       }

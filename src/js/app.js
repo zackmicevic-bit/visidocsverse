@@ -1342,6 +1342,73 @@ function saveUi() {
 // bottom hint pill: flip to a light pill on a white canvas, dark pill on black
 function syncHintContrast() {
   try { document.body.classList.toggle('light-canvas', (typeof bgShade === 'number' ? bgShade : 1) < 0.5); } catch {}
+  try { inkContrastSeen = ''; } catch {} // force a post-draw ink resample on the next tick — a flip must never wait out the tick gate (2026-12-27)
+  // Organize ink re-seat on every flip (2026-12-27): the v80 audit can force a
+  // pale sibling ink inline (!important) in dark mode; that ink survives the
+  // flip to light mode and paints pale-on-white while siblings go dark (the
+  // audit's near-black test alone passes it healthy). Clear the forced ink so
+  // the mode CSS paints; re-force from the live sibling only if the cleared
+  // ink is still suspect (near-black/transparent ghost, or pale in light mode).
+  // The .on state keeps its own CSS paint (blue fill, white ink) — only the
+  // stale inline is cleared for it, never forced.
+  try {
+    const o = document.getElementById('organizeBtn');
+    if (o && o.style) {
+      o.style.removeProperty('color');
+      o.style.removeProperty('-webkit-text-fill-color');
+      if (!o.classList.contains('on')) {
+        const badInk = (v) => {
+          const s = String(v || '');
+          if (/transparent/i.test(s)) return true;
+          const m = /rgba?\(([^)]+)\)/.exec(s);
+          if (!m) return false;
+          const ps = m[1].split(',').map(x => parseFloat(x));
+          if (ps.length >= 4 && ps[3] < 0.05) return true;
+          return (ps[0] + ps[1] + ps[2]) < 60;
+        };
+        const paleInk = (v) => {
+          const m = /rgba?\(([^)]+)\)/.exec(String(v || ''));
+          if (!m) return false;
+          const ps = m[1].split(',').map(x => parseFloat(x));
+          return (ps[0] + ps[1] + ps[2]) > 480;
+        };
+        const cs = getComputedStyle(o);
+        let suspect = badInk(cs.color);
+        try { if (badInk(cs.webkitTextFillColor || cs.getPropertyValue('-webkit-text-fill-color'))) suspect = true; } catch {}
+        try { if (!suspect && document.body.classList.contains('light-canvas') && paleInk(cs.color)) suspect = true; } catch {}
+        if (suspect) {
+          let ink = '#aebdd6';
+          try {
+            const f = document.getElementById('fitBtn');
+            const fc = f ? String(getComputedStyle(f).color || '') : '';
+            if (/rgba?\(([^)]+)\)/.test(fc) && !badInk(fc)) ink = fc;
+          } catch {}
+          try { o.style.setProperty('color', ink, 'important'); } catch {}
+          try { o.style.setProperty('-webkit-text-fill-color', ink, 'important'); } catch {}
+        }
+      }
+    }
+  } catch {}
+  try { // save-pill ink flips WITH the mode in the same task — never wait for the tick sampler (2026-12-27 round 9: on slow/throttled frame loops the sampler's one-tick delay read as a ~1s lag)
+    const bar = document.getElementById('tabBar'); const sv = bar ? bar.querySelector('.tabsave') : null;
+    if (bar && sv) {
+      const sh = Math.max(0, Math.min(1, typeof bgShade === 'number' ? bgShade : 1));
+      const mix = (a, b) => Math.round(a + (b - a) * sh);
+      const rgba = (s) => { const m = /rgba?\(([^)]+)\)/.exec(s || ''); if (!m) return null; const p = m[1].split(',').map(x => parseFloat(x)); return [p[0] || 0, p[1] || 0, p[2] || 0, p.length > 3 ? p[3] : 1]; };
+      const over = (fg, bg) => { const a = fg[3]; return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)]; };
+      const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+      let bg = [mix(255, 17), mix(255, 22), mix(255, 31)]; // flat shade fallback (the tick sampler re-checks against live canvas pixels next frame)
+      const tc = rgba(getComputedStyle(bar).backgroundColor); if (tc) bg = over(tc, bg);
+      const ab = sv.closest('button.tab'); const ac = ab ? rgba(getComputedStyle(ab).backgroundColor) : null; if (ac) bg = over(ac, bg);
+      const sc = rgba(getComputedStyle(sv).backgroundColor); if (sc) bg = over(sc, bg);
+      const L = lum(bg);
+      const cr = (c) => { const l = lum(c); return (Math.max(l, L) + 0.05) / (Math.min(l, L) + 0.05); };
+      const GOLD = [255, 206, 107], WHITE = [255, 255, 255], DARK = [23, 34, 47];
+      let ink = '#ffce6b';
+      if (cr(GOLD) < 4.5) { let best = ink, bestR = cr(GOLD); for (const [hex, c] of [['#ffffff', WHITE], ['#17222f', DARK]]) { const r = cr(c); if (r > bestR) { best = hex; bestR = r; } } ink = best; }
+      bar.style.setProperty('--saveink', ink);
+    }
+  } catch {}
 }
 // pane text: when the canvas is light AND the pane glass is faded, the panes sit
 // on a near-white backdrop — flip their text to dark (same idea as the pill).
@@ -1418,7 +1485,7 @@ function syncInkContrast() {
     if (dpk && dpk.offsetParent !== null) {
       const pc = rgba(getComputedStyle(dpk).backgroundColor);
       const pbg = pc ? over(pc, sampleBase(dpk.getBoundingClientRect())) : flat.slice();
-      dpk.style.setProperty('--kickink', lum(pbg) > 0.45 ? '#8a6a1f' : '#ffce6b');
+      dpk.style.setProperty('--kickink', lum(pbg) > 0.45 ? '#7a5c14' : '#ffce6b');
     }
     const db = document.getElementById('docBody'); // empty-view helper text rides the reader body: same contrast rule
     if (db) {
@@ -10508,8 +10575,10 @@ function loop() {
         }
       }
     } catch {}
-    try { syncMainTabBg(); } catch {} // MAIN folder tab mimics the canvas shade live (slider drags, mode flips, restores)
-    try { syncInkContrast(); } catch {} // find-box + empty-view ink tracks the layered pane color for contrast
+    // (syncMainTabBg + syncInkContrast run AFTER ren.draw below — 2026-12-27:
+    // they sample live canvas pixels, so sampling before the draw read the
+    // pre-flip frame and locked the stale ink in until the next tick-gate
+    // resample (~1s lag on the project-tab fonts after a mode flip))
     try { syncTagHi(); } catch {} // Tags view: gild every tag grounding the shown doc
     try {
       // intake landings halo their situating themes/tags in any lens view
@@ -10520,6 +10589,8 @@ function loop() {
       } else if (ren && ren.hotSet !== tagHiIds) ren.hotSet = tagHiIds;
     } catch {}
     ren.draw(uni, { match: matchSet, now: virtT, noteMarks, assoc: assocDrawData() });
+    try { syncMainTabBg(); } catch {} // MAIN folder tab mimics the canvas shade live (slider drags, mode flips, restores) — after the draw so it samples the fresh frame
+    try { syncInkContrast(); } catch {} // find-box + empty-view + save-pill ink tracks the layered pane color for contrast (post-draw sampling, see note above)
     if (autoDist) drawMiniMap(); // verse map tracks the pinned orb live
     if ((tick.n = (tick.n || 0) + 1) % 20 === 0) updateStats();
     raf = requestAnimationFrame(tick);
@@ -13686,7 +13757,7 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
         const o2 = byId('organizeBtn'), ds2 = byId('distSplit');
         if (o2) {
           try { o2.hidden = false; } catch {}
-          try { if (o2.style) { o2.style.display = ''; o2.style.width = ''; o2.style.visibility = ''; o2.style.opacity = ''; o2.style.color = ''; } } catch {}
+          try { if (o2.style) { o2.style.display = ''; o2.style.width = ''; o2.style.visibility = ''; o2.style.opacity = ''; o2.style.color = ''; o2.style.removeProperty('-webkit-text-fill-color'); } } catch {} // fill cleared too (2026-12-27): a pale forced fill paints pale even with dark color
           try { if (!((o2.textContent || '').trim())) o2.textContent = 'Organize'; } catch {}
           try { if (!o2.classList.contains('split-r')) o2.classList.add('split-r'); } catch {}
           // HARD-BAKED (v80 — permanent, do not remove): the field ghost
@@ -13830,6 +13901,16 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
               }
               if (!bad && parseFloat(cs.opacity) < 0.05) bad = true;
               else if (!bad && String(cs.visibility) === 'hidden') bad = true;
+              // light-on-light (2026-12-27 — permanent paint check, do not remove):
+              // pale ink (a dark-mode forced sibling ink surviving the flip)
+              // paints nothing on the white light-mode tab while siblings
+              // compute dark; the near-black test above passes it healthy.
+              // The .on state is exempt (white on blue fill, by design).
+              if (!bad && document.body.classList.contains('light-canvas') && !o.classList.contains('on')) {
+                const paleSum = (v) => { const m = /rgba?\(([^)]+)\)/.exec(String(v || '')); if (!m) return false; const p = m[1].split(',').map(s => parseFloat(s)); return (p[0] + p[1] + p[2]) > 480; };
+                if (paleSum(col)) bad = true;
+                else { try { if (paleSum(cs.webkitTextFillColor || cs.getPropertyValue('-webkit-text-fill-color'))) bad = true; } catch {} }
+              }
             } catch {}
           }
         }

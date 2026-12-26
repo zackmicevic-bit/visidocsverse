@@ -148,7 +148,7 @@
   #docPanel.tiltedR .glassDot { top:19px; }
   #docTiltBtn { position:absolute; z-index:22; width:22px; height:26px; transition:transform .45s ease; display:flex; align-items:center; justify-content:center; font-size:13px; color:#ffce6b; background:rgba(16,22,32,.96); border:1px solid var(--line); border-radius:8px; cursor:pointer; user-select:none; -webkit-user-select:none; opacity:.75; }
   #docTiltBtn:hover { opacity:1; color:#ffe9b8; border-color:#ffce6b; }
-  body.light-canvas #docTiltBtn { background:rgba(255,255,255,.93); color:#8a6a1f; border-color:rgba(30,45,75,.28); }
+  body.light-canvas #docTiltBtn { background:rgba(255,255,255,.93); color:#7a5c14; border-color:rgba(30,45,75,.28); }
   /* tilted (aria-pressed=true) keeps the unselected look — no color/background change in either mode */
   #docTiltBtn[aria-pressed="true"] { color:#ffce6b; border-color:var(--line); background:rgba(16,22,32,.85); box-shadow:none; opacity:.75; }
   body.light-canvas #docTiltBtn[aria-pressed="true"] { color:#8a6a1f; border-color:rgba(30,45,75,.28); background:rgba(255,255,255,.93); box-shadow:none; }
@@ -185,6 +185,9 @@
   #findSide[hidden] { display:none; }
   #findSideRow { display:flex; align-items:center; gap:6px; }
   #findInput2 { width:100%; box-sizing:border-box; background:rgba(10,14,20,.8); border:1px solid var(--line); color:var(--txt); border-radius:20px; padding:2px 9px; font-size:11px; outline:none; }
+  /* light reader inputs (2026-12-27): the dark pills stayed dark on light panes — typed text in #pgJump painted near-black on black */
+  body.light-panes #findInput, body.light-panes #pageBar #pgJump { background:rgba(255,255,255,.92); border-color:rgba(35,80,180,.4); color:#1a2a4a; }
+  body.light-canvas #findInput2 { background:rgba(255,255,255,.92); border-color:rgba(35,80,180,.45); color:#1a2a4a; } /* findSide floater is white in all light-canvas */
   #findCount2 { font-size:11px; color:var(--mut); white-space:nowrap; min-width:36px; text-align:center; }
   #findClose2{margin-left:auto}
   body.light-canvas #findSide { color:#233044; background:rgba(255,255,255,.93); border-color:rgba(30,45,75,.28); box-shadow:0 8px 28px rgba(30,45,75,.2); }
@@ -632,6 +635,7 @@
   /* document-row side stack: 👁 previews the doc, lower box is a reserved slot */
   .bl-side { flex:0 0 auto; width:34px; display:flex; flex-direction:column; gap:3px; }
   .bl-eye, .bl-slot { flex:1 1 0; min-height:0; background:rgba(95,157,255,.16); border:1px solid rgba(140,170,220,.5); color:var(--txt); border-radius:8px; padding:2px 0; cursor:pointer; font-size:12px; line-height:1.2; display:flex; align-items:center; justify-content:center; } /* side stack reads at a glance in both modes */
+  .bl-eye { font-size:22px; line-height:1; } /* 2026-12-27: bigger preview eye (was 12px — lost in its tall box) */
   .bl-eye:hover { background:rgba(95,157,255,.28); }
   .bl-eye.eye-on { border-color:var(--sun); box-shadow:0 0 8px rgba(255,206,107,.5); }
   .bl-slot { border-style:dashed; cursor:pointer; font-size:10px; line-height:1.1; padding:1px 0; }
@@ -651,8 +655,10 @@
   body.light-panes .bl-note.empty { border-color:rgba(120,140,165,.5); background:rgba(120,140,165,.08); }
   /* inventory × : small remove box over the title box's bottom-right corner */
   .bl-wrap { position:relative; }
-  .bl-x { position:absolute; right:5px; bottom:5px; z-index:2; font-size:12px; line-height:1; color:var(--mut); background:rgba(10,15,24,.65); border:1px solid transparent; border-radius:6px; padding:1px 6px; cursor:pointer; }
+  .bl-x { position:absolute; right:5px; bottom:5px; z-index:2; font-size:12px; line-height:1; color:var(--mut); background:rgba(10,15,24,.65); border:1px solid transparent; border-radius:6px; padding:0 6px 3px; cursor:pointer; } /* 2026-12-27: asymmetric padding lifts the × glyph 1.5px to the chip's true center (its math-axis sits low in a 1em line box) */
  .bl-x:hover { color:#ff9d9d; background:rgba(255,91,91,.15); border-color:rgba(255,120,120,.5); }
+  body.light-panes .bl-x { color:#eef3fb; } /* light panes: muted ink on the dark chip measured 1.98 — near-white × (audit 2026-12-27) */
+  body.light-panes .bl-x:hover { color:#fff; background:rgba(153,27,27,.88); border-color:rgba(153,27,27,.6); }
   .bl-wrap:has(.bl-note) .bl-x { right:44px; } /* clear the 30px note box + breathing room */
   .bl-wrap:has(.bl-x) .bl-row { padding-right:34px; } /* title never runs under the × */
   /* original-file-type badge: standardized label over the title box's top-right corner (above the ×) */
@@ -667,7 +673,16 @@
   .ft-vid { color:#d3a6ff; border-color:rgba(190,120,255,.55); background:rgba(190,120,255,.12); }
   .ft-aud { color:#7fe3d0; border-color:rgba(110,220,200,.55); background:rgba(110,220,200,.12); }
   .ft-img { color:#f2a7c3; border-color:rgba(240,140,180,.55); background:rgba(240,140,180,.12); }
-  body.light-panes .bl-head .viewall, body.light-panes .bl-row .rest-dot, body.light-panes .bl-dot .rest-dot { color:#9a6200; }
+  /* light panes: pastel badges wash out on pale rows (audit 2026-12-27, PDF measured 1.67) — deep saturated ink per type */
+  body.light-panes .ft-pdf { color:#991b1b; border-color:rgba(153,27,27,.6); background:rgba(220,38,38,.10); }
+  body.light-panes .ft-word { color:#1e40af; border-color:rgba(30,64,175,.55); background:rgba(59,130,246,.10); }
+  body.light-panes .ft-txt { color:#475569; border-color:rgba(71,85,105,.5); background:rgba(100,116,139,.10); }
+  body.light-panes .ft-ppt { color:#9a3412; border-color:rgba(154,52,18,.55); background:rgba(234,88,12,.10); }
+  body.light-panes .ft-xls { color:#166534; border-color:rgba(22,101,52,.55); background:rgba(22,163,74,.10); }
+  body.light-panes .ft-vid { color:#7e22ce; border-color:rgba(126,34,206,.5); background:rgba(168,85,247,.10); }
+  body.light-panes .ft-aud { color:#0f766e; border-color:rgba(15,118,110,.55); background:rgba(20,184,166,.10); }
+  body.light-panes .ft-img { color:#9d174d; border-color:rgba(157,23,77,.5); background:rgba(236,72,153,.10); }
+  body.light-panes .bl-head .viewall, body.light-panes .bl-row .rest-dot, body.light-panes .bl-dot .rest-dot { color:#8a5a00; }
   body.light-panes .bl-note { color:#8a6a1f; border-color:rgba(138,106,31,.55); background:rgba(233,195,60,.18); }
   /* reader pane scrollbar: wide easy-grab thumb for long body lists */
   #docScroll { scrollbar-width:auto; scrollbar-color:rgba(140,170,220,.55) transparent; }
@@ -684,7 +699,7 @@
   .sg-menu::before { content:''; position:absolute; top:-10px; left:0; right:0; height:10px; }
   .sg-label:hover ~ .sg-menu, .sg-menu:hover, #docShared.open .sg-menu { visibility:visible; opacity:1; transform:none; transition-delay:0s; }
   .sg-empty { font-size:12px; color:var(--mut); padding:8px 10px; }
-  .sg-help { display:inline-block; width:15px; height:15px; line-height:13px; text-align:center; font-size:10px; color:var(--mut); border:1px solid var(--line); border-radius:50%; cursor:pointer; margin-left:6px; vertical-align:1px; }
+  .sg-help { display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; line-height:1; letter-spacing:0; padding:0 0 1px 1px; text-align:center; font-size:10px; color:var(--mut); border:1px solid var(--line); border-radius:50%; cursor:pointer; margin-left:6px; vertical-align:1px; } /* 2026-12-27: flex centering (line-height trick left the ? ink ~0.5-1px low in the circle); padding-bottom:1px lifts it to center; padding-left:1px + letter-spacing:0 cure the ~0.5px leftward sit (trailing letter-spacing in tracked rows + raster phase) */
   .sg-help:hover, .sg-help:focus { color:#9cc2ff; border-color:#9cc2ff; }
   .sg-help-pop { visibility:hidden; opacity:0; transform:translateY(-4px); transition:opacity .18s ease, transform .18s ease, visibility 0s linear .6s; position:absolute; left:0; top:100%; width:min(300px,72vw); background:rgba(16,22,32,.97); border:1px solid var(--line); border-radius:10px; box-shadow:0 18px 50px rgba(0,0,0,.55); padding:10px 12px; z-index:31; margin-top:6px; font-size:12px; line-height:1.3; color:var(--txt); white-space:normal; }
   .tabbar-label .sg-help-pop { left:50%; width:min(250px,86vw); text-align:left; transform:translateX(-50%) translateY(-4px); }
@@ -747,7 +762,7 @@
   body.light-canvas .tt-w { color:#233044; }
   body.light-canvas .tt-g { color:#8a6a1f; }
   body.light-canvas .hb-tiprow { color:#5a6b8c; }
-  body.light-canvas .tt-sep { color:rgba(150,100,10,.55); }
+  body.light-canvas .tt-sep { color:#8a6a1f; } /* solid bronze: .55-alpha measured 2.24 on white (audit 2026-12-27) */
   body.light-canvas .tt-chip.tt-w { color:#1f2c47; background:rgba(35,80,180,.08); border-color:rgba(35,80,180,.35); }
   body.light-canvas .tt-chip.tt-g { color:#8a5a00; background:rgba(255,170,60,.14); border-color:rgba(180,120,20,.55); }
   body.light-canvas .tt-lead { color:#1a2a4a; }
@@ -778,7 +793,7 @@
      #hintBar .splitab > button (1,1,1) outranks the id-only tab rules above,
      so the frame owns all paint and the partitions stay flat until lit. */
   #hintBar .splitab { display:inline-flex; align-items:stretch; justify-content:center; padding:0; background:var(--hbtabbg, rgba(10,15,24,.85)); border:1px solid rgba(140,170,220,.45); border-top:none; border-radius:0 0 9px 9px; overflow:hidden; box-sizing:border-box; }
-  #hintBar .splitab > button { flex:0 0 auto; background:none; border:none; border-radius:0; box-shadow:none; padding:7px 10px 4px; font-size:12.1px; cursor:pointer; white-space:nowrap; }
+  #hintBar .splitab > button { flex:0 0 auto; background:none; border:none; border-radius:0; box-shadow:none; padding:7px 10px 4px; font-size:12.1px; cursor:pointer; white-space:nowrap; color:#aebdd6; -webkit-text-fill-color:#aebdd6; }
   #hintBar .splitab > button.split-l { padding-left:12px; border-right:1px solid rgba(140,170,220,.45); }
   #hintBar .splitab > button.split-m { border-right:1px solid rgba(140,170,220,.45); }
   #hintBar .splitab > button.split-r { padding-right:12px; }
@@ -791,6 +806,7 @@
   body.light-canvas #hintBar .splitab > button.split-m { border-right-color:rgba(35,80,180,.4); }
   body.light-canvas #hintBar .splitab > button:hover { background:rgba(35,80,180,.14); }
   body.light-canvas #hintBar .splitab > button.on { color:#1a2a4a; box-shadow:inset 0 -2px 0 #ff5b5b; }
+  body.light-canvas #hintBar .splitab > button { color:#1a2a4a; -webkit-text-fill-color:#1a2a4a; } /* split partitions carry explicit ink (were inherited-only — a stale dark-mode forced ink painted pale-on-white here) */
   /* snug split tab (Distribute | Fit): both partitions hug their text at
      natural width with the same edge padding as every other tab; the frame
      wraps them, divider off-center. Excluded from the JS width equalization
@@ -830,19 +846,20 @@
   body.light-canvas #tabBar .tabbar-label { color:#5a6b8c; }
   body.light-canvas #tabBar .tab { background:rgba(35,80,180,.12); border-color:rgba(35,80,180,.4); color:#1a2a4a; }
   body.light-canvas #tabBar .tab:hover { color:#0a1430; background:rgba(35,80,180,.24); border-color:rgba(35,80,180,.7); }
-  body.light-canvas #tabBar .tab.active { color:#fff; background:rgba(200,40,40,.78); border-color:rgba(200,40,40,.9); }
+  body.light-canvas #tabBar .tab.active { color:#fff; background:rgba(190,25,25,.92); border-color:rgba(200,40,40,.9); }
   body.light-canvas #tabBar .tab.iso { color:#5a6b8c; border-color:rgba(120,140,165,.55); }
   body.light-canvas #tabBar .tab.iso:hover { color:#1a2a4a; background:rgba(120,140,165,.14); }
-  body.light-canvas #tabBar .tab.iso.active { color:#fff; background:rgba(200,40,40,.78); border-color:rgba(200,40,40,.9); }
+  body.light-canvas #tabBar .tab.iso.active { color:#fff; background:rgba(190,25,25,.92); border-color:rgba(200,40,40,.9); }
   body.light-canvas #tabBar .tab.iso.tinted { color:#1a2a4a; }
-  body.light-canvas #tabBar .tab.iso.tinted.active { color:#fff; background:rgba(200,40,40,.78); }
+  body.light-canvas #tabBar .tab.iso.tinted.active { color:#fff; background:rgba(190,25,25,.92); }
   body.light-canvas #tabBar .tabadd { color:#8a6a1f; }
   body.light-canvas #tabBar .tabadd-out { color:#7a5c14; border-color:rgba(154,98,0,.55); } /* standalone "+": deeper bronze for light canvas */
   body.light-canvas #tabBar .tabadd-out:hover { color:#5a3c00; border-color:#8a6a1f; background:rgba(150,100,10,.14); }
-  body.light-canvas #tabBar .tab.tabghost { color:#5a6b8c; border-color:rgba(35,80,180,.45); }
+  body.light-canvas #tabBar .tab.tabghost { color:#4a5a78; border-color:rgba(35,80,180,.45); }
   body.light-canvas #tabBar .tab.tabghost:hover { color:#0a1430; border-color:#8a6a1f; background:rgba(150,100,10,.14); }
   body.light-canvas #tabBar .ugroup.ugroupghost { border-color:rgba(35,80,180,.45); }
-  body.light-canvas #tabBar .tabx { color:#5a6b8c; }
+  body.light-canvas #tabBar .tabx { color:#4a5a78; } /* audit 2026-12-27: #5a6b8c measured 4.45 */
+  body.light-canvas #tabBar .sg-help { color:#5a6b8c; border-color:rgba(35,80,180,.45); } /* audit: --mut #7d8aa3 on white pill measured 3.48 */
   body.light-canvas #tabBar .tabsave { color:var(--saveink, #8a6a1f); }
   body.light-canvas #tabBar .ugroup { border-color:rgba(35,80,180,.5); }
   body.light-canvas #tabBar .ugroup.live { border-color:rgba(200,40,40,.8); box-shadow:0 0 10px rgba(200,40,40,.3); }
@@ -1913,9 +1930,9 @@
   #hintBar .hb-btns > .splitab > button.split-m { border-right-color:rgba(140,170,220,.18); }
   #hintBar .hb-btns > .splitab > button.split-r { padding-right:11px; }
   #hintBar .hb-btns > .splitab:has(> #docIconBtn) > button.split-l { border-right-color:rgba(140,170,220,.45); }
-  #hintBar .hb-btns > .splitab > button.on { margin:1px 3px; border-radius:6px; background:rgba(95,157,255,.45); color:#fff; box-shadow:none; }
-  body.light-canvas #hintBar .hb-btns > .splitab > button.on { background:rgba(35,80,180,.80); color:#fff; }
-  #hintBar.lux .hb-btns > .splitab > button.on { background:rgba(226,201,155,.28); color:#FFF3D6; }
+  #hintBar .hb-btns > .splitab > button.on { margin:1px 3px; border-radius:6px; background:rgba(95,157,255,.45); color:#fff; -webkit-text-fill-color:#fff; box-shadow:none; } /* fill too (2026-12-27 audit): the plain-partition fill rule otherwise paints .on ink dark-on-blue */
+  body.light-canvas #hintBar .hb-btns > .splitab > button.on { background:rgba(35,80,180,.80); color:#fff; -webkit-text-fill-color:#fff; }
+  #hintBar.lux .hb-btns > .splitab > button.on { background:rgba(226,201,155,.28); color:#FFF3D6; -webkit-text-fill-color:#FFF3D6; }
   /* tether tint palette: 12 swatches in two rows of six */
   #tePal { display:grid; grid-template-columns:repeat(12, 1fr); gap:4px; margin:8px 2px 2px; }
   .tesw { aspect-ratio:1/1; border-radius:6px; border:1px solid rgba(255,255,255,.28); background:var(--sw); cursor:pointer; padding:0; min-width:0; }
@@ -1933,13 +1950,26 @@
   body.light-canvas .bgsw { border-color:rgba(30,45,75,.35); }
   body.light-canvas .bgsw.on { outline-color:#1a2a4a; }
   body.light-panes #leftPanel, body.light-panes #docPanel, body.light-panes #devBox, body.light-panes #miniMap, body.light-panes #notesPane { --txt:#22304a; --mut:#5a6b8c; --acc:#2450b4; --line:rgba(30,45,75,.3); --sun:#8a6a1f; color:var(--txt); }
+  body.light-panes #titleLogo { filter:brightness(0); } /* light panes: globe badge in pure black lines (2026-12-27 — bronze tint still read faint; user asked for black) */
+  body.light-panes #leftPanel h1 span { color:#7a5c14; } /* light panes: wordmark darkens from pale brand gold to bronze so it reads on white (2026-12-27, user-directed exception to the brand lock; dark mode keeps original gold). #7a5c14 per contrast audit (measured 4.27 at #8a6a1f) */
+  /* light mode info panes: sharp black (2026-12-27 — the .72-alpha glass over a
+     white canvas composites to hazy mid-grey with washed-out muted text; solid
+     near-black keeps the dark-mode ink sharp). Excludes the panels/pills with
+     their own light systems (#leftPanel/#docPanel/#tabBar/#hintBar/#glossPane/
+     #notesPane/#miniMap/#pinPane/#devBox) and the deliberately white floaters
+     (#findSide/#gotoSide/*TopBtn); gold trial/first-launch borders kept below. */
+  body.light-canvas #licPop, body.light-canvas #updateCheckModal, body.light-canvas #updateBanner, body.light-canvas #licenseModal, body.light-canvas #trialModal, body.light-canvas #firstLaunchModal, body.light-canvas #eulaModal, body.light-canvas #confirmModal, body.light-canvas #propsModal, body.light-canvas #pickModal, body.light-canvas #handoffModal, body.light-canvas #helpEditModal, body.light-canvas #noteEdit, body.light-canvas #closeGuardPane, body.light-canvas #uploadProg, body.light-canvas #ctxMenu, body.light-canvas #openProjMenu, body.light-canvas #notePop, body.light-canvas #carZoomCard { background:rgba(8,10,14,.97); }
+  body.light-canvas #licPop, body.light-canvas #updateCheckModal, body.light-canvas #updateBanner, body.light-canvas #licenseModal, body.light-canvas #eulaModal, body.light-canvas #confirmModal, body.light-canvas #propsModal, body.light-canvas #pickModal, body.light-canvas #handoffModal, body.light-canvas #helpEditModal, body.light-canvas #noteEdit, body.light-canvas #closeGuardPane, body.light-canvas #uploadProg, body.light-canvas #ctxMenu, body.light-canvas #openProjMenu, body.light-canvas #notePop, body.light-canvas #carZoomCard { border-color:rgba(190,205,230,.45); }
   body.light-panes #searchInput { background:rgba(255,255,255,.92); }
   body.light-panes #docBody { color:#2f3c55; }
   body.light-panes #docBody .wl { color:#1e56c8; }
-  body.light-panes #docBody .tag, body.light-panes .sg-label, body.light-panes .bl-row span { color:#237a4c; border-color:#237a4c; }
-  body.light-panes .tagpill { color:#1f7a48; border-color:rgba(31,122,72,.5); background:rgba(31,122,72,.1); }
+  body.light-panes #docBody .tag, body.light-panes .sg-label, body.light-panes .bl-row span { color:#1c6b3f; border-color:#1c6b3f; }
+  body.light-panes .tagpill { color:#1c6b3f; border-color:rgba(28,107,63,.5); background:rgba(31,122,72,.1); }
   body.light-panes .tagpill.auto { color:#2b4fc4; border-color:rgba(43,79,196,.45); background:rgba(43,79,196,.08); }
-  body.light-panes .tagpill.notesbtn { color:#8a6a1f; border-color:rgba(138,106,31,.55); background:rgba(233,195,60,.18); }
+  body.light-panes .tagpill.notesbtn { color:#7a5c14; border-color:rgba(122,92,20,.55); background:rgba(233,195,60,.18); }
+  body.light-panes #docBody .pmark-lab, body.light-panes .car-text .pmark-lab { color:#4a5a78; } /* audit: --mut on pale chip measured 4.26 */
+  body.light-canvas:not(.light-panes) #docBody .pmark-lab, body.light-canvas:not(.light-panes) .car-text .pmark-lab { color:#aebdd6; } /* full-glass light: --mut on dark panel measured 4.21 (audit round 2) */
+  body.light-panes #docBody .pagemark:hover .pmark-lab, body.light-panes .car-text .pagemark:hover .pmark-lab { color:#7a5c14; border-color:rgba(122,92,20,.6); }
   /* permanently-dark floating surfaces keep light ink no matter the pane theme
      (their backgrounds never change, so their text must never follow it) */
   .glass, #tabBar, .sg-help-pop, .sg-menu { --txt:#dbe4f5; --mut:#7d8aa3; --line:rgba(120,150,200,.16); --acc:#5f9dff; --sun:#ffce6b; }
@@ -2012,8 +2042,13 @@
   #tabBar .ugroup.ugroupghost.live { border-style:dashed; border-color:rgba(255,120,120,.9); box-shadow:0 0 10px rgba(255,59,59,.35); }
   /* row-fill placeholders run double-wide: one fill frame holds the footprint of two ghosts */
   #tabBar .tab.tabghost[data-filltab] { min-width:125px; }
-  #tabBar .tabx { margin-left:7px; color:var(--mut); font-size:12px; padding:0 3px; border-radius:5px; }
+  #tabBar .tabx { margin-left:7px; color:var(--mut); font-size:12px; padding:0 3px; border-radius:5px; position:relative; top:-3px; } /* 2026-12-27: × rides its math axis ~3px below the pill's center in the normal line box — lift it to true box-center */
   #tabBar .tabx:hover { color:#ff9d9d; background:rgba(255,120,120,.18); }
+  /* active (red-fill) tab: the close × rides white tab text — muted ink on the
+     red fill paints muddy/invisible, worst in light mode (2026-12-27) */
+  #tabBar .tab.active .tabx { color:#fff; opacity:.92; }
+  body.light-canvas #tabBar .tab.active .tabx { color:#fff; }
+  #tabBar .tab.active .tabx:hover { color:#fff; background:rgba(255,255,255,.28); }
   /* universe view modes: discrete text row under the tabs */
   #tabBar .viewmodes { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; row-gap:2px; gap:7px; padding:3px 4px 1px; font-size:11px; color:var(--mut); letter-spacing:.04em; position:relative; }
   /* true-centered tabs: Tag Inventory parks right of the row so the three folder tabs (+ their ?s) center on the pill alone; the ▴ toggle lives top-right beside the glass orb */
@@ -2045,7 +2080,7 @@
   #tabBar .vm.vmpill.on::before { border-color:#ff3b3b; box-shadow:0 -2px 8px rgba(0,0,0,.4); }
   /* unselected tabs: gold ink dims so the live view owns the emphasis */
   #tabBar .vm.vmpill:not(.on) { color:#9a7a33; }
-  body.light-canvas #tabBar .vm.vmpill:not(.on) { color:#b49b5e; }
+  body.light-canvas #tabBar .vm.vmpill:not(.on) { color:#7a5c14; } /* audit 2026-12-27: #b49b5e measured 2.70 and outranked the #8a6a1f rule via :not specificity */
   body.light-canvas #tabBar .vm.vmpill { color:#8a6a1f; }
   body.light-canvas #tabBar .vm.vmpill::before { border-color:rgba(154,98,0,.55); }
   body.light-canvas #tabBar .vm.vmpill.on::before { border-color:#ff3b3b; }
