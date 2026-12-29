@@ -10735,24 +10735,22 @@ async function boot() {
   // endpoint when the cache is stale) shows the Activate modal (with a
   // "Not now" deferred option) before any of the main interface is built.
   try { clearDevLicenseCaches(); } catch {}
-  // Named gate sub-steps (v50): each await races a 30s timeout into a LOUD
-  // failure. Field lesson 2026-12-06: a silent pre-gates stall (pill frozen,
-  // dead buttons, zero boxes) is undebuggable — the pill now names the exact
-  // gate, and a hung gate paints its own diagnosis instead of freezing.
-  const gateRace = (p, ms, label) => Promise.race([
-    Promise.resolve(p),
-    new Promise((_, rej) => setTimeout(() => rej(new Error(label + '-timeout')), ms)),
-  ]);
+  // Interactive gates (EULA + license activation) have NO timeout: they wait
+  // on the user, so a 30/45s race used to paint "Startup failed — License
+  // gate: license-timeout" over an open Activate modal just because the user
+  // took a moment to read or paste their key. Network hangs are still bounded
+  // per-request by dodoFetch's ~20s abort (which fails soft into offline
+  // grace), so boot can never wedge on an unreachable activation server.
   try { bootStage('eula'); } catch {}
   try {
-    if (!(await gateRace(ensureEulaAccepted(), 30000, 'eula'))) return;
+    if (!(await ensureEulaAccepted())) return;
   } catch (e) {
     try { window.__reportBootError && window.__reportBootError('EULA gate: ' + ((e && e.message) || e)); } catch {}
     return;
   }
   let licensed = false;
   try { bootStage('license'); } catch {}
-  try { licensed = await gateRace(ensureLicensed(), 45000, 'license'); } catch (e) {
+  try { licensed = await ensureLicensed(); } catch (e) {
     try { window.__reportBootError && window.__reportBootError('License gate: ' + ((e && e.message) || e)); } catch {}
     return;
   }

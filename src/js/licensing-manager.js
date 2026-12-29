@@ -38,6 +38,7 @@
  * @property {number} activated_at
  * @property {number} last_validated_at
  * @property {number} validation_grace_period_days
+ * @property {'live'|'test'} [dodo_env]
  * @property {string} signature_hash
  */
 
@@ -50,12 +51,18 @@
 
 export const DODO = {
   appName: 'VisiDocsverse',
-  // Public license endpoints (live). Test-mode base is
-  // https://test.dodopayments.com — flip for test builds only.
+  // Public license endpoints (live) + Dodo Test Mode. Keys are tried on live
+  // first; a 404 (not found) retries once on test mode so the activation flow
+  // can be tested without real charges. The chosen environment is saved in
+  // the signed cache (`dodo_env`) so weekly validate and deactivate hit the
+  // same environment. Existing caches with no `dodo_env` default to live.
   baseUrl: 'https://live.dodopayments.com',
-  get activateUrl() { return this.baseUrl + '/licenses/activate'; },
-  get validateUrl() { return this.baseUrl + '/licenses/validate'; },
-  get deactivateUrl() { return this.baseUrl + '/licenses/deactivate'; },
+  testBaseUrl: 'https://test.dodopayments.com',
+  allowTestModeFallback: true,
+  urlFor(env, path) { return ((env === 'test') ? this.testBaseUrl : this.baseUrl) + path; },
+  get activateUrl() { return this.urlFor('live', '/licenses/activate'); },
+  get validateUrl() { return this.urlFor('live', '/licenses/validate'); },
+  get deactivateUrl() { return this.urlFor('live', '/licenses/deactivate'); },
   cacheKey: 'visidocsverse.dodo.v1',
   // Subscription policy (weekly online check):
   // - checkIntervalDays: a successful Dodo validate is good for 7 days.
@@ -117,10 +124,11 @@ function errText(data, fallback) {
 }
 
 // STEP 1 & 2: Dodo Payments API activation. Calls the public
-// POST /licenses/activate ({license_key, name}) and saves the local cache
-// upon success. Returns {success, message}. Fails closed with a human
-// message on bad keys, activation-limit hits, API rejections, or network
-// errors. Never throws.
+// POST /licenses/activate ({license_key, name}) on live first, then on Dodo
+// Test Mode if live returns 404 (key doesn't exist there), and saves the
+// local cache with the environment that issued the instance. Returns
+// {success, message}. Fails closed with a human message on bad keys,
+// activation-limit hits, API rejections, or network errors. Never throws.
 export async function activateLicenseKey(licenseKey, machineName = 'VisiDocsVerse Desktop') {
   const key = String(licenseKey || '').trim();
   if (!key) return { success: false, message: 'Enter the license key from your purchase email first.' };
@@ -129,20 +137,25 @@ export async function activateLicenseKey(licenseKey, machineName = 'VisiDocsVers
   }
   let data = null;
   let status = 0;
+  let env = 'live';
   try {
-    const response = await dodoFetch(DODO.activateUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify({ license_key: key, name: String(machineName || 'VisiDocsVerse Desktop').slice(0, 80) }),
-    });
-    status = response.status;
-    try { data = await response.json(); }
-    catch { return { success: false, message: `Activation failed (server answered ${status}). Check your connection and retry.` }; }
-    if (!response.ok) {
-      if (status === 404) return { success: false, message: 'That key was not found — check for typos and try again.' };
-      if (status === 403) return { success: false, message: 'That key is not active (it may be disabled or refunded) — contact support.' };
-      if (status === 422) return { success: false, message: 'Activation limit reached — deactivate Visi|Docsverse on another machine first, then retry.' };
-      return { success: false, message: errText(data, 'Activation failed. Please verify your license key and try again.') };
+    const headers = { 'Content-Type': 'application/json', 'Accept': 'application/json' };
+    const body = JSON.stringify({ license_key: key, name: String(machineName || 'VisiDocsVerse Desktop').slice(0, 80) });
+    for (const candidate of (DODO.allowTestModeFallback ? ['live', 'test'] : ['live'])) {
+      const response = await dodoFetch(DODO.urlFor(candidate, '/licenses/activate'), { method: 'POST', headers, body });
+      status = response.status;
+      let parsed = null;
+      try { parsed = await response.json(); }
+      catch { return { success: false, message: `Activation failed (server answered ${status}). Check your connection and retry.` }; }
+      if (response.ok) { data = parsed; env = candidate; break; }
+      // Only a 404 justifies trying Test Mode; disabled keys, activation
+      // limits and server errors are definitive and must not be masked.
+      if (candidate === 'test' || status !== 404) {
+        if (status === 404) return { success: false, message: 'That key was not found in Dodo Payments (live or test) — paste the full license key from your purchase email (receipt/payment IDs and keys from a different Dodo account will not work).' };
+        if (status === 403) return { success: false, message: 'That key is not active (it may be disabled or refunded) — contact support.' };
+        if (status === 422) return { success: false, message: 'Activation limit reached — deactivate Visi|Docsverse on another machine first, then retry.' };
+        return { success: false, message: errText(parsed, 'Activation failed. Please verify your license key and try again.') };
+      }
     }
   } catch (err) {
     return { success: false, message: `Network connection error: ${(err && err.message) || 'Unable to reach activation server.'}` };
@@ -159,6 +172,7 @@ export async function activateLicenseKey(licenseKey, machineName = 'VisiDocsVers
     activated_at: Math.floor(Date.now() / 1000),
     last_validated_at: Math.floor(Date.now() / 1000),
     validation_grace_period_days: DODO.graceDays,
+    dodo_env: env,
   };
   if (!payload.instance_id) {
     return { success: false, message: 'Activation answered without an instance — retry, and contact support if it persists.' };
@@ -166,7 +180,7 @@ export async function activateLicenseKey(licenseKey, machineName = 'VisiDocsVers
   // STEP 3: encrypted local storage caching.
   try { await saveSecureCache(payload); }
   catch { return { success: false, message: 'Activated, but this computer refused to store it (storage blocked?) — retry with storage allowed.' }; }
-  return { success: true, message: `Visi|Docsverse successfully activated for ${payload.customer_email || 'you'}!` };
+  return { success: true, message: `Visi|Docsverse successfully activated for ${payload.customer_email || 'you'}!` + (env === 'test' ? ' (Dodo Test Mode)' : '') };
 }
 
 // Signs payload (WITHOUT any stale signature_hash field — callers may pass a
@@ -197,7 +211,7 @@ export async function dodoCacheStatus() {
     const seen = await loadAndVerifyCache();
     if (!seen.ok) return { present: seen.reason !== 'missing', ok: false, reason: seen.reason };
     const d = seen.data || {};
-    return { present: true, ok: true, email: d.customer_email || '', activated_at: d.activated_at || 0, last_validated_at: d.last_validated_at || 0 };
+    return { present: true, ok: true, email: d.customer_email || '', activated_at: d.activated_at || 0, last_validated_at: d.last_validated_at || 0, env: d.dodo_env === 'test' ? 'test' : 'live' };
   } catch { return { present: false, ok: false, reason: 'unreadable' }; }
 }
 
@@ -308,7 +322,7 @@ export async function verifyLicenseOnStartup() {
     return { isValid: true, statusMessage: 'Visi|Docsverse Pro unlocked (Offline Verified).', data: c };
   }
   // Check due -> must ping Dodo Payments now.
-  const res = await backgroundRevalidate(c.license_key, c.instance_id);
+  const res = await backgroundRevalidate(c.license_key, c.instance_id, c.dodo_env);
   if (res.outcome === 'valid') {
     const updated = { ...c, last_validated_at: now };
     try { await saveSecureCache(updated); } catch {}
@@ -328,13 +342,13 @@ export async function verifyLicenseOnStartup() {
 // Weekly ping: distinguishes subscription-cancelled (lock) from
 // network-unreachable (temporary grace). Returns
 // {outcome:'valid'|'invalid'|'offline', message?}.
-async function backgroundRevalidate(licenseKey, instanceId) {
+async function backgroundRevalidate(licenseKey, instanceId, env) {
   try {
     const body = { license_key: String(licenseKey || '') };
     // Passing the instance also proves THIS machine's activation still
     // exists server-side (a remotely-removed seat validates as invalid).
     if (instanceId) body.license_key_instance_id = String(instanceId);
-    const response = await dodoFetch(DODO.validateUrl, {
+    const response = await dodoFetch(DODO.urlFor(env, '/licenses/validate'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       body: JSON.stringify(body),
@@ -383,7 +397,7 @@ export async function deactivateLicenseKey() {
   }
   let status = 0;
   try {
-    const response = await dodoFetch(DODO.deactivateUrl, {
+    const response = await dodoFetch(DODO.urlFor(obj.dodo_env, '/licenses/deactivate'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       body: JSON.stringify({ license_key: key, license_key_instance_id: inst }),
