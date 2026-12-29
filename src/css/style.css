@@ -870,6 +870,16 @@
   body.light-canvas #tabBar .vm.vmpill, body.light-canvas #tabBar .vm.taginv { color:#8a6a1f; }
   body.light-canvas #tabBar .modeBtn { background:rgba(35,80,180,.12); color:#1a2a4a; border-color:rgba(35,80,180,.4); }
   body.light-canvas #tabBar .modeBtn:hover { background:rgba(35,80,180,.24); }
+  /* tooltips on/off orb — rides immediately to the left of the mode orb */
+  #tabBar .ttDot { position:absolute; z-index:6; top:5px; right:104px; width:18px; height:18px; padding:0; line-height:1; font-size:11px; color:var(--txt); border-radius:50%; cursor:pointer;
+    display:flex; align-items:center; justify-content:center;
+    background:radial-gradient(circle at 34% 30%, rgba(240,246,253,.9) 0%, rgba(203,220,242,.48) 18%, rgba(150,180,218,.3) 38%, rgba(105,140,190,.42) 60%, rgba(70,120,185,.62) 100%);
+    border:1px solid rgba(255,255,255,.55); box-shadow:0 0 8px rgba(160,200,255,.45), 0 1px 4px rgba(0,0,0,.5), inset 0 1px 1px rgba(255,255,255,.8); }
+  #tabBar .ttDot:hover { transform:scale(1.18); box-shadow:0 0 11px rgba(160,200,255,.7), 0 1px 4px rgba(0,0,0,.5), inset 0 1px 1px rgba(255,255,255,.8); }
+  body.light-canvas #tabBar .ttDot { background:rgba(35,80,180,.12); color:#1a2a4a; border-color:rgba(35,80,180,.4); }
+  body.light-canvas #tabBar .ttDot:hover { background:rgba(35,80,180,.24); }
+  body.notooltips #tabBar .ttDot { background:radial-gradient(circle at 35% 30%, #3c2024 0%, #221418 75%); color:#ff9b92; border-color:rgba(239,59,59,.6); box-shadow:0 0 8px rgba(239,59,59,.3), 0 1px 4px rgba(0,0,0,.5); }
+  body.light-canvas.notooltips #tabBar .ttDot { background:rgba(200,40,40,.12); color:#9b1c1c; border-color:rgba(200,40,40,.45); }
   body.dropping #app { outline:2px dashed var(--acc); outline-offset:-10px; }
   body.dropping #hintBar { color:var(--txt); border-color:var(--acc); }
   #toastEl { position:fixed; bottom:130px; left:50%; transform:translateX(-50%) translateY(10px); background:#1c2940; border:1px solid var(--line); color:#fff; font-size:13px; padding:9px 16px; border-radius:10px; opacity:0; transition:.25s; z-index:50; pointer-events:none; }
@@ -1120,13 +1130,20 @@
   #hintBar .hb-btns > .glassDot:hover, #hintBar .hb-btns > .luxDot:hover { transform:translateY(-50%) scale(1.18); } /* hover grow keeps the vertical centering */
   #hintBar .glassDot .glassTip { top:auto; bottom:calc(100% + 9px); }
   /* hover explainer caption */
-  .glassDot .glassTip { position:absolute; top:calc(100% + 9px); right:-8px; width:196px; padding:9px 11px;
+  .glassDot .glassTip, .exitDot .glassTip, .ttDot .glassTip, .pillDragTip { position:absolute; top:calc(100% + 9px); right:-8px; width:196px; padding:9px 11px;
     font-size:11.5px; line-height:1.55; color:var(--txt); text-align:left; font-weight:400;
     background:rgba(16,22,32,.96); border:1px solid var(--line); border-radius:10px;
     box-shadow:0 14px 40px rgba(0,0,0,.6); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
     visibility:hidden; opacity:0; transform:translateY(-4px); pointer-events:none;
     transition:opacity .2s ease, transform .2s ease, visibility 0s linear .4s; }
-  .glassDot:hover .glassTip, .glassDot:focus-visible .glassTip { visibility:visible; opacity:1; transform:none; transition-delay:0s; }
+  .glassDot:hover .glassTip, .glassDot:focus-visible .glassTip, .exitDot:hover .glassTip, .exitDot:focus-visible .glassTip,
+  .ttDot:hover .glassTip, .ttDot:focus-visible .glassTip,
+  .pillDragTip[data-show="1"] { visibility:visible; opacity:1; transform:none; transition-delay:0s; }
+  /* tooltips off: hide every custom hover caption; clickable ? help popovers are a different element and stay */
+  body.notooltips .glassTip, body.notooltips .pillDragTip { visibility:hidden !important; opacity:0 !important; }
+  /* pill-grab hint: sits under the pill's own blank/label strip, never over button tooltips */
+  #tabBar .pillDragTip, #hintBar .pillDragTip { left:8px; right:auto; width:min(260px,72vw); }
+  #hintBar .pillDragTip { top:auto; bottom:calc(100% + 9px); }
   /* collapsed panes hide everything but the arrow — dots included */
   #leftPanel.collapsed .glassDot, #docPanel.collapsed .glassDot { display:none; }
   #leftPanel.collapsed .luxDot, #docPanel.collapsed .luxDot { display:none; }
@@ -1585,6 +1602,15 @@
   }
   /* luxury gold orbs ride beside the glass orbs on both pills */
   #tabBar .luxDot { top:5px; right:60px; }
+  /* top-pill Exit App key — sits in the far-left slot (swapped with the light-mode orb) */
+  #tabBar button.exitDot { position:absolute; top:2px; left:8px; z-index:5; width:24px; height:24px; padding:0; line-height:1; font-size:14px; cursor:pointer;
+    display:flex; align-items:center; justify-content:center; color:#ff9b92;
+    background:rgba(239,59,59,.14); border:1px solid rgba(239,59,59,.5); border-radius:7px;
+    box-shadow:0 0 8px rgba(239,59,59,.22), 0 1px 4px rgba(0,0,0,.5); }
+  #tabBar button.exitDot:hover { background:rgba(239,59,59,.3); }
+  #tabBar button.exitDot:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+  #tabBar button.exitDot .glassTip { left:-8px; right:auto; }
+  body.light-canvas #tabBar button.exitDot { background:rgba(200,40,40,.12); border-color:rgba(200,40,40,.45); color:#9b1c1c; }
   #hintBar .luxDot { top:8px; right:30px; }
   /* the top-pill luxury orb stays gold in regular mode too (it is the switch
      that invites you into luxury — dimming it read as disabled) */
@@ -2085,25 +2111,40 @@
   body.light-canvas #tabBar .vm.vmpill::before { border-color:rgba(154,98,0,.55); }
   body.light-canvas #tabBar .vm.vmpill.on::before { border-color:#ff3b3b; }
   body.light-canvas #tabBar .vm.vmpill:hover { color:#5a3c00; text-decoration:none; }
-  #tabBar .viewmodes .hw .sg-help { margin-left:0; margin-right:2px; cursor:pointer; } /* ? leads its book tab: the breathing-room margin rides on the tab side */
-  /* view-mode explicators: each ? leads its book tab, so the pops re-anchor (-53px keeps the landing exactly where -230px put it — under their own tab, 190px wide so neighbors clear each other with the tabs at their natural pitch, all three can stand open at once) */
-  #tabBar .viewmodes .hw .sg-help-pop { left:-53px; width:min(190px,72vw); line-height:1.15; }
+  /* view-mode ? circles sit INSIDE their own book tab, tight to the right of
+     the (unchanged, centered) view name — absolute so the name never shifts */
+  #tabBar .vm.vmpill { white-space:nowrap; }
+  #tabBar .vm.vmpill .vmlbl { display:inline-block; position:relative; }
+  #tabBar .vm.vmpill .sg-help { position:absolute; left:calc(100% + 5px); top:50%; transform:translateY(-50%); margin:0; cursor:pointer; }
+  /* view-mode explicators: each pop opens under its own book tab (190px wide so neighbors clear each other with the tabs at their natural pitch, all three can stand open at once) */
+  #tabBar .viewmodes .hw .sg-help-pop { left:0; margin-top:15px; width:min(190px,72vw); line-height:1.15; }
   #tabBar .viewmodes .hw .sg-help-pop .help-edit-btn { margin-top:5px; padding:0 6px; font-size:11px; line-height:1.2; }
   /* the pop's hover bridge is invisible but hit-testable — over the tabs it would swallow the lower half of every ? click. View-mode pops are click-only (no hover continuity to preserve), so the bridge is click-through and the whole ? stays live */
   #tabBar .viewmodes .hw .sg-help-pop::before { pointer-events:none; }
   /* Universe view modes helps are click-only: hover/focus never opens them — only .help-open (pinned by click) does */
   #tabBar .viewmodes .hw:not(.help-open) .sg-help-pop { visibility:hidden; opacity:0; transform:translateY(-4px); transition-delay:0s; pointer-events:none; }
   #tabBar .vm-sep { opacity:.35; }
+  /* top-pill enterprise typography: match the bottom pill's crisp semibold
+     chip/lead language (weight + tight tracking + smoothing only — every
+     font-size stays exactly as authored) */
+  #tabBar { font-weight:600; letter-spacing:.01em; -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
+  #tabBar .tabbar-label { font-weight:700; }
+  #tabBar .tab, #tabBar .viewmodes, #tabBar .vm, #tabBar .vm.taginv, #tabBar .howstart, #tabBar .vm.pilltoggle, #tabBar .tabx { font-weight:600; }
+  #tabBar .tab, #tabBar .tabx, #tabBar .vm.pilltoggle { letter-spacing:.01em; } /* buttons don't inherit tracking from #tabBar */
+  #tabBar .tab.tabadd { font-weight:700; }
   #tabBar.pillCollapsed > :not(.viewmodes):not(.pilltoggle) { display:none; }
-  #tabBar .modeBtn { position:absolute; top:2px; left:8px; z-index:5; width:24px; height:24px; padding:0; line-height:1; font-size:13px; background:rgba(95,157,255,.12); color:var(--txt); border:1px solid var(--line); border-radius:7px; cursor:pointer; }
-  #tabBar .modeBtn:hover { background:rgba(95,157,255,.28); }
+  /* light-mode orb — sits next to the luxury orb (swapped with the far-left Exit App key) */
+  #tabBar .modeBtn { position:absolute; z-index:6; top:5px; right:82px; width:18px; height:18px; padding:0; line-height:1; font-size:11px; color:var(--txt); border-radius:50%; cursor:pointer;
+    background:radial-gradient(circle at 34% 30%, rgba(240,246,253,.9) 0%, rgba(203,220,242,.48) 18%, rgba(150,180,218,.3) 38%, rgba(105,140,190,.42) 60%, rgba(70,120,185,.62) 100%);
+    border:1px solid rgba(255,255,255,.55); box-shadow:0 0 8px rgba(160,200,255,.45), 0 1px 4px rgba(0,0,0,.5), inset 0 1px 1px rgba(255,255,255,.8); }
+  #tabBar .modeBtn:hover { transform:scale(1.18); box-shadow:0 0 11px rgba(160,200,255,.7), 0 1px 4px rgba(0,0,0,.5), inset 0 1px 1px rgba(255,255,255,.8); }
   .collapseBtn { position:absolute; top:8px; right:8px; z-index:5; width:24px; height:24px; padding:0; line-height:1; font-size:12px; background:rgba(95,157,255,.12); color:var(--txt); border:1px solid var(--line); border-radius:7px; cursor:pointer; }
   .collapseBtn:hover { background:rgba(95,157,255,.28); }
   #leftPanel h1 { padding-right:34px; }
   #docPanel .kicker { padding-right:64px; }
   #devBox .cb-head { padding-right:34px; }
   #leftPanel.collapsed, #docPanel.collapsed { padding:6px 8px; width:auto !important; min-width:0; }
-  #leftPanel.collapsed > :not(.collapseBtn):not(#glossTab), #docPanel.collapsed > :not(.collapseBtn) { display:none; }
+  #leftPanel.collapsed > :not(.collapseBtn), #docPanel.collapsed > :not(.collapseBtn) { display:none; } /* collapsed pane shows only its expand arrow — glossary book tab hides too */
   #leftPanel.collapsed .collapseBtn, #docPanel.collapsed .collapseBtn { position:static; }
   #findBar .collapseBtn { position:static; flex:0 0 auto; margin-left:auto; } /* reader collapse toggle rides the find row, next to ‹ › */
   #docTitleRow { display:flex; align-items:center; gap:8px; } /* Back button rides the title row, right of the document name */
@@ -2121,13 +2162,36 @@
   #confirmModal h3 { margin:0 0 8px; font-size:16px; overflow-wrap:anywhere; }
   #confirmMsg { font-size:13px; line-height:1.6; color:var(--txt); overflow-wrap:anywhere; }
   #confirmModal .rowbtns { margin-top:14px; }
-  /* close guard: the "save before you go?" pane that holds a desktop window-close
-     while the file backup is stale (z-350 sits above every other modal). */
-  #closeGuardPane { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:350; width:min(400px,92vw); padding:18px 20px; }
+  /* save guard: the single "Save your work before you go?" pane shared by
+     the window X and the top-pill Exit App orb (same visual language as the
+     exit countdown; z-350 sits above every other modal). */
+  #closeGuardPane { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:350; width:min(410px,92vw); padding:26px 24px 22px; text-align:center; background:rgba(16,20,28,.98); border-color:rgba(120,150,200,.22); }
   #closeGuardPane[hidden] { display:none; }
-  #closeGuardPane h3 { margin:0 0 8px; font-size:16px; overflow-wrap:anywhere; }
-  #closeGuardMsg { font-size:13px; line-height:1.6; color:var(--txt); overflow-wrap:anywhere; }
-  #closeGuardPane .rowbtns { margin-top:14px; }
+  .cg-icon { width:46px; height:46px; margin:0 auto 16px; border-radius:12px; background:rgba(95,157,255,.13); border:1px solid rgba(95,157,255,.35); display:flex; align-items:center; justify-content:center; }
+  .cg-icon svg { width:22px; height:22px; fill:none; stroke:#9cc2ff; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  #closeGuardPane h3 { margin:0 0 8px; font-size:18px; font-weight:800; color:#f4f7fc; overflow-wrap:anywhere; }
+  #closeGuardMsg { font-size:13px; line-height:1.6; color:#98a5b8; overflow-wrap:anywhere; }
+  #closeGuardPane .rowbtns { justify-content:center; gap:10px; margin-top:20px; }
+  #closeGuardPane .rowbtns.cg-secondary { margin-top:10px; }
+  #closeGuardSave { min-width:110px; padding:8px 14px; font-weight:700; background:rgba(20,30,48,.95); border:1.5px solid #4d94ff; box-shadow:0 0 0 2px rgba(77,148,255,.25); color:#f4f7fc; }
+  #closeGuardExit { min-width:130px; padding:8px 14px; font-weight:700; background:#ef3b3b; border-color:#ef3b3b; color:#fff; }
+  #closeGuardExit:hover { background:#ff4d4d; }
+  #closeGuardStay { min-width:130px; padding:7px 14px; font-weight:600; background:rgba(255,255,255,.06); border-color:rgba(120,150,200,.3); color:#dbe4f5; }
+  /* exit countdown: shown on window X and the top-pill Exit App orb. Work is
+     autosaved first, then the window closes automatically unless cancelled. */
+  #exitCountdown { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:360; width:min(390px,92vw); padding:26px 24px 22px; text-align:center; background:rgba(16,20,28,.98); border-color:rgba(120,150,200,.22); }
+  #exitCountdown[hidden] { display:none; }
+  .exitcd-icon { width:46px; height:46px; margin:0 auto 16px; border-radius:12px; background:rgba(240,72,72,.13); border:1px solid rgba(240,72,72,.35); display:flex; align-items:center; justify-content:center; }
+  .exitcd-icon svg { width:22px; height:22px; fill:none; stroke:#ff7e70; stroke-width:2; stroke-linecap:round; }
+  .exitcd-title { font-size:18px; font-weight:800; color:#f4f7fc; letter-spacing:.01em; }
+  .exitcd-count { margin-top:16px; font-size:24px; font-weight:800; color:#ff8a7a; letter-spacing:.01em; }
+  .exitcd-sub { margin-top:14px; font-size:13px; line-height:1.5; color:#98a5b8; }
+  .exitcd-bar { margin-top:20px; height:7px; border-radius:999px; background:rgba(255,255,255,.10); overflow:hidden; }
+  #exitCdFill { height:100%; width:0%; border-radius:999px; background:#ef3b3b; box-shadow:0 0 10px rgba(239,59,59,.45); }
+  .exitcd-btns { justify-content:center; gap:10px; margin-top:22px; }
+  #exitCdCancel { min-width:96px; padding:8px 14px; font-weight:700; background:rgba(20,30,48,.95); border:1.5px solid #4d94ff; box-shadow:0 0 0 2px rgba(77,148,255,.25); color:#f4f7fc; }
+  #exitCdNow { min-width:104px; padding:8px 14px; font-weight:700; background:#ef3b3b; border-color:#ef3b3b; color:#fff; }
+  #exitCdNow:hover { background:#ff4d4d; }
   /* upload progress tracker: centered popup that stays up while documents
      load — regular glass by default, gold cosmic-glass under luxury */
   #uploadProg { position:fixed; top:0; left:0; transform:translate(-50%,-50%); z-index:250; width:min(380px,92vw); padding:18px 20px; text-align:center; } /* JS-centered on the live canvas (placeUploadProg): midpoint of the free lane between the side panes and pills, clamped on-screen */

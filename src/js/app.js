@@ -165,7 +165,7 @@ const __diskBooted = await (async () => {
 })();
 
 // Neutralino desktop shell: init the client API, then handle the window's X
-// button with an OS-level save guard. Requires in neutralino.config.json:
+// button with the same in-app save-guard pane as the Exit App orb. Requires in neutralino.config.json:
 // modes.window "exitProcessOnClose": false (else the process dies on X and
 // this windowClose event never fires), top-level "enableNativeAPI": true with
 // that exact casing (enableNativeApi does nothing — native calls stay
@@ -177,28 +177,26 @@ const __diskBooted = await (async () => {
 // launch would die with NE_CL_IVCTOKN (this exact regression shipped once).
 // Guarded so plain browsers, local static servers and other shells (no
 // Neutralino global) skip it entirely.
-// OS-first design: the framework may hide the window on X before JS paints, so
-// a DOM-only pane can sit invisible in a hidden window (looks like "no dialog").
-// os.showMessageBox is an OS-modal native dialog — visible even if the window
-// is hidden — so it is the primary guard; the DOM pane stays as fallback.
+// Reshow-first design: the framework may hide the window on X before JS paints,
+// so window.show/focus runs immediately (plus retries) to bring the in-app
+// save-guard pane back into view; there is no second OS/browser-style dialog.
 if (typeof Neutralino !== 'undefined' && window.__neutralinoInitDone && !window.__windowCloseWired) {
   try { window.__windowCloseWired = true; } catch {}
   // Bridge is up (pre-gate since v57; the swapped-in module reuses it and
   // lands here once — the shell threw STAGED-BOOT before wiring anything, so
   // this registers exactly once per Window). Single init per Window (v40):
   // re-initing would open a second socket on a spent one-time token.
-  // X-button close. FAIL-SAFE: any error evaluating the guard holds the exit
-  // (shows the dialogs) instead of silently quitting — a crash must never
-  // look like "no dialog". When the file backup is fresh we exit at once so
-  // empty/saved workspaces never linger as ghost processes. The re-show runs
-  // fire-and-forget (the shell may hide the window on X even though the
-  // process lives on), with one deferred retry in case the native window is
-  // still settling from the close.
+  // X-button close: one save-guard pane shared with the Exit App orb (no
+  // separate OS/browser-style dialog). FAIL-SAFE: any error showing the pane
+  // holds the exit instead of silently quitting. When the file backup is
+  // fresh we go straight to the exit countdown so empty/saved workspaces
+  // never linger; otherwise #closeGuardPane asks what to do with the work,
+  // and its Save / Close-without-saving choices run the countdown.
+  // The re-show runs fire-and-forget (the shell may hide the window on X
+  // even though the process lives on), with retries while it settles.
   Neutralino.events.on('windowClose', async () => {
     let held = true;
     try { held = needsBackupGuard(); } catch { held = true; }
-    if (!held) { try { await Neutralino.app.exit(); } catch { try { await Neutralino.app.exit(); } catch {} } neutralinoExitLadder(); return; }
-    try { localStorage.setItem('visidocsverse.closeprobe', JSON.stringify({ at: Date.now() })); } catch {}
     const reshow = () => {
       (async () => {
         try { await Neutralino.window.show(); } catch {}
@@ -208,74 +206,14 @@ if (typeof Neutralino !== 'undefined' && window.__neutralinoInitDone && !window.
     reshow();
     setTimeout(reshow, 300);
     setTimeout(reshow, 1000);
-    // Native dialog ONLY (OS-modal, visible even if the window is hidden).
-    // One popup, never two: the in-app pane below stays hidden unless the
-    // native call answers nothing (blocked/failed) — it is the fallback
-    // control surface (Save / Close without saving / Keep working), not a
-    // second prompt on top of the first.
-    // One popup only: the native call is raced against a 30s timeout so a
-    // hung call can never leave the X looking dead. If the dialog answers,
-    // its choice runs; if the call fails or never settles, the in-app pane
-    // below is the single fallback prompt.
-    let choice = null;
-    let nativeTimedOut = false;
-    try {
-      const n = workspaceDocCount();
-      let tabs = 0;
-      try { tabs = vault.tabs.filter(t => t && t.docs && t.docs.length).length; } catch {}
-      const answer = await Promise.race([
-        Neutralino.os.showMessageBox(
-          'Save your work before you go?',
-          `You have ${n} document${n === 1 ? '' : 's'} across ${tabs} canvas${tabs === 1 ? '' : 'es'}. Closing now loses everything that isn\u2019t backed up.\n\nYES = Save project and close\nNO = Close without saving\nCancel = Keep working`,
-          'YES_NO_CANCEL', 'QUESTION'),
-        new Promise(res => setTimeout(() => res('__TIMEOUT__'), 30000))
-      ]);
-      if (answer === '__TIMEOUT__') {
-        nativeTimedOut = true;
-        try { lastGuardNote = 'system dialog did not answer'; } catch {}
-      } else choice = answer;
-    } catch { choice = null; }
-    try {
-      const c = String(choice || '').toUpperCase();
-      if (c === 'YES') {
-        // Guard save means "save, then leave": finish the backup and exit at
-        // once, so no second X — and no background enrichment (OCR, citations,
-        // page-map) landing between the save and that click — can re-arm the
-        // guard and make the X look dead.
-        try {
-          const saver = window.__visidocsverse && window.__visidocsverse.saveAllProjects;
-          if (typeof saver === 'function') await saver();
-          else { try { lastGuardNote = 'save function missing'; } catch {} }
-        } catch (e) { try { lastGuardNote = 'save call failed: ' + ((e && e.message) || e); } catch {} }
-        let clean = false;
-        try { clean = !needsBackupGuard(); } catch {}
-        if (clean) { try { exitCommitted = true; lastGuardNote = 'saved ok, exit requested'; } catch {} exitAfterGuardSave(); return; }
-        try { if (!lastGuardNote) lastGuardNote = 'save did NOT complete clean'; } catch {}
-        try { toast(`Save did not finish (${lastGuardNote}) — fix it, or use “Close without saving” [${BUILD_TAG}]`, 9000); } catch {}
-        try { showCloseGuardPane(); } catch {}
-        reshow();
-        return;
-      }
-      if (c === 'NO') {
-        try { localStorage.removeItem('visidocsverse.closeprobe'); } catch {}
-        try { hideCloseGuardPane(); } catch {}
-        try { await Neutralino.app.exit(); } catch { try { await Neutralino.app.exit(); } catch {} }
-        neutralinoExitLadder();
-        return;
-      }
-      // Explicit Cancel/close of the system dialog → stay open quietly. The
-      // dialog already offered all three choices, so popping the in-app
-      // panel here would be the redundant second popup. The pane appears
-      // ONLY when no dialog could be shown (blocked/failed/timed-out native
-      // call) or when an exit was requested but the window survived it.
-      reshow();
-      setTimeout(reshow, 300);
-      if (!nativeTimedOut && c) return; // explicit dismiss — silent stay
-      try { showCloseGuardPane(); } catch {}
-    } catch {
-      try { showCloseGuardPane(); } catch {}
-      reshow();
+    if (!held) {
+      let ok = false;
+      try { ok = startExitCountdown('saved'); } catch {}
+      if (!ok) { try { await Neutralino.app.exit(); } catch {} neutralinoExitLadder(); }
+      return;
     }
+    try { localStorage.setItem('visidocsverse.closeprobe', JSON.stringify({ at: Date.now() })); } catch {}
+    try { showCloseGuardPane(); } catch {}
   });
 }
 
@@ -315,8 +253,8 @@ if (typeof window !== 'undefined') {
             if (tauriCloseAllowed) return; // deliberate exit — let the default destroy run
             let held = true;
             try { held = needsBackupGuard(); } catch { held = true; }
-            if (!held) return; // clean — the default destroy closes at once
             try { e.preventDefault(); } catch {}
+            if (!held) { let ok = false; try { ok = startExitCountdown('saved'); } catch {} if (!ok) { tauriCloseAllowed = true; try { await win.close(); } catch {} } return; }
             try { localStorage.setItem('visidocsverse.closeprobe', JSON.stringify({ at: Date.now() })); } catch {}
             try { showCloseGuardPane(); } catch {}
           });
@@ -340,8 +278,6 @@ let exitCommitted = false; // a guard save finished clean and exit was requested
 // the latch via markBackupDirty, so the guard stays exact.
 let gatesOk = false; // boot gates (EULA + license) passed: the guard never fires
 // before this, so X during first-run activation exits cleanly with no popup.
-const BUILD_TAG = 'g13'; // one-build diagnostic stamp: guard pane + save/exit
-// toasts carry it, so a screenshot proves which build is actually installed.
 let lastGuardNote = ''; // breadcrumb of the last guard step (saved ok / save
 // failed + reason / exit requested) — surfaced in the pane message so a
 // failure is persistent, not a missed 7-second toast.
@@ -358,7 +294,7 @@ function showCloseGuardPane() {
   try {
     const n = workspaceDocCount();
     const tabs = vault.tabs.filter(t => t && t.docs && t.docs.length).length;
-    $('#closeGuardMsg').textContent = `You have ${n} document${n === 1 ? '' : 's'} across ${tabs} canvas${tabs === 1 ? '' : 'es'}. Closing now loses everything that isn’t backed up — if you skip “Save project”, that work will be gone. “Save project” keeps a backup copy on your computer first.${lastGuardNote ? `\n\nLast step: ${lastGuardNote}` : ''}\n\n(build ${BUILD_TAG})`;
+    $('#closeGuardMsg').textContent = `You have ${n} document${n === 1 ? '' : 's'} across ${tabs} canvas${tabs === 1 ? '' : 'es'}. Closing now loses everything that isn’t backed up — if you skip “Save project”, that work will be gone. “Save project” keeps a backup copy on your computer first.${lastGuardNote ? `\n\nLast step: ${lastGuardNote}` : ''}`;
   } catch {}
   box.hidden = false;
   try {
@@ -371,6 +307,62 @@ function showCloseGuardPane() {
   return true;
 }
 function hideCloseGuardPane() { const box = $('#closeGuardPane'); if (box) box.hidden = true; try { localStorage.removeItem('visidocsverse.closeprobe'); } catch {} /* user answered the guard — nothing to report next boot */ }
+// Same "Save your work before you go?" gate as the window X: dirty
+// workspaces show the guard pane first; clean ones go straight to the
+// exit countdown. Both guard exit choices also route through it.
+function requestExitWithGuard() {
+  let shown = false;
+  try { shown = showCloseGuardPane(); } catch { shown = false; }
+  if (!shown) startExitCountdown('saved');
+}
+let exitCountdownRaf = null;
+let exitCountdownCommitted = false;
+let exitCountdownOpen = false;
+function cancelExitCountdown() {
+  if (exitCountdownRaf) { cancelAnimationFrame(exitCountdownRaf); exitCountdownRaf = null; }
+  exitCountdownOpen = false;
+  const box = document.getElementById('exitCountdown');
+  if (box) box.hidden = true;
+  if (exitCountdownCommitted) { try { exitCommitted = false; } catch {} exitCountdownCommitted = false; }
+}
+// Autosave, then show the "Closing in 3 sec" countdown after a deliberate
+// exit (window X or the top-pill Exit App orb, once the save guard is
+// answered). Cancel keeps working; Close now (or the timer reaching 0) calls
+// exitAppNow(). Dead-simple rAF bar: smooth progress, no setInterval drift.
+function startExitCountdown(savedState = 'saved') {
+  const box = document.getElementById('exitCountdown');
+  if (!box) return false;
+  cancelExitCountdown();
+  try { vault.persist(); } catch {}
+  try { saveUi(); } catch {}
+  try { hideCloseGuardPane(); } catch {}
+  try { if (!exitCommitted) { exitCommitted = true; exitCountdownCommitted = true; } } catch {}
+  const cnt = document.getElementById('exitCdCount');
+  const sub = document.getElementById('exitCdSub');
+  const fill = document.getElementById('exitCdFill');
+  const cancelBtn = document.getElementById('exitCdCancel');
+  const nowBtn = document.getElementById('exitCdNow');
+  if (sub) sub.textContent = savedState === 'unsaved'
+    ? 'Your work was not saved. The window will close automatically.'
+    : 'Your work is saved. The window will close automatically.';
+  const dur = 3000;
+  const start = performance.now();
+  let lastSec = -1;
+  const tick = () => {
+    const left = Math.max(0, dur - (performance.now() - start));
+    const sec = Math.ceil(left / 1000);
+    if (cnt && sec !== lastSec) { lastSec = sec; cnt.textContent = `Closing in ${sec} sec`; }
+    if (fill) fill.style.width = ((dur - left) / dur * 100).toFixed(2) + '%';
+    if (left <= 0) { cancelExitCountdown(); try { exitAppNow(); } catch {} return; }
+    exitCountdownRaf = requestAnimationFrame(tick);
+  };
+  if (cancelBtn) cancelBtn.onclick = () => cancelExitCountdown();
+  if (nowBtn) nowBtn.onclick = () => { cancelExitCountdown(); try { exitAppNow(); } catch {} };
+  box.hidden = false;
+  exitCountdownOpen = true;
+  tick();
+  return true;
+}
 function exitAppNow() {
   try { localStorage.removeItem('visidocsverse.closeprobe'); } catch {} // deliberate exit through the dialog — nothing to report next boot
   hideCloseGuardPane();
@@ -417,7 +409,7 @@ function neutralinoExitLadder() {
         let guarded = false;
         try { guarded = needsBackupGuard(); } catch { guarded = false; }
         if (guarded) {
-          try { toast(`Close requested but the window stayed [${BUILD_TAG}] — click “Close without saving” again, or close it yourself`, 9000); } catch {}
+          try { toast('Close requested but the window stayed — click “Close without saving” again, or close it yourself', 9000); } catch {}
           try { lastGuardNote = 'exit requested but window stayed'; } catch {}
           try { showCloseGuardPane(); } catch {}
         } else {
@@ -1092,6 +1084,7 @@ let spinOn = false, spinSpeed = 40; // body rotation around the vertical axis: o
 let compressScale = 1, compressLast = 0.6; // horizontal squish (1 = round, lower = narrower)
 let bgShade = 1; // canvas background shade (1 = black deep-space, 0 = white)
 let bgShadePreLux = null; // shade stashed while left-pane luxury locks it at black
+let tooltipsOn = true; // global hover-tooltip switch (the ? help buttons stay live)
 let glowScale = 1, glowLast = 1; // halo radius multiplier (0 = none, 1 = current, 2 = double)
 let tetherScale = 1, tetherLast = 1; // tether thickness multiplier (0 = hidden, 1 = current, 2 = double)
 let tetherDotted = false; // dotted tethers ("2" pill partition): spaced round dots instead of solid lines
@@ -1340,8 +1333,11 @@ try {
     if (ui.notesOpen === true) notesOpen = true;
   if (stored >= 0 && stored <= SPEED_MAX) rotMul = stored;
 } catch { /* fresh prefs */ }
+// separate from the prefs block above (an unrelated early TDZ abort there
+// must not prevent the tooltips switch from being restored)
+try { if (JSON.parse(localStorage.getItem('visidocsverse.ui') || '{}').tooltipsOff === true) tooltipsOn = false; } catch {}
 function saveUi() {
-  try { localStorage.setItem('visidocsverse.ui', JSON.stringify({ rotOn, rotMul, speedMul: rotMul, autoDist, organizeMode, simpleOrb, simpleOrb2, triOrb, docIcon, vividUniverse, miniX, miniY, miniW, miniH, miniFolded, tvpX, tvpY, tvpW, tvpH, tabX, tabY, hintX, hintY, pillsCentered, vw: window.innerWidth, vh: window.innerHeight, pillMinW, clusterW, glossX, glossY, glossW, glossH, glossOpen, glossDockV1: true, ovAlpha, ovLast, lbScale, lbLast, sizeScale, sizeLast, spinOn, spinSpeed, compressScale, compressLast, bgShade, bgShadePreLux, glow: glowScale, glowLast, tether: tetherScale, tetherLast, tetherColor, tetherDotted, tetherSparse, tetherDashed, backdrop, backdropAlpha, backdropLast, paneAlpha, paneLast, glazeLeft, glazeDoc, glazeCloud, glazeMini, glazeGloss, glazeTabBar, glazeHintBar, luxLeft, luxDoc, luxTab, luxHint, luxMini, leftCollapsed, docCollapsed, docWidth, docHeight, hoverPrev, hideUngr, snapCenter, statsCollapsed, pillCollapsed, tipsCollapsed, pinnedTerms, lensThematic, lensTags, skipTagConfirms, viewNotesAll, viewNotesSun, notesOpen, notesAuto, notesW, carZoom })); } catch { /* private mode */ }
+  try { localStorage.setItem('visidocsverse.ui', JSON.stringify({ rotOn, rotMul, speedMul: rotMul, autoDist, organizeMode, simpleOrb, simpleOrb2, triOrb, docIcon, vividUniverse, miniX, miniY, miniW, miniH, miniFolded, tvpX, tvpY, tvpW, tvpH, tabX, tabY, hintX, hintY, pillsCentered, vw: window.innerWidth, vh: window.innerHeight, pillMinW, clusterW, glossX, glossY, glossW, glossH, glossOpen, glossDockV1: true, ovAlpha, ovLast, lbScale, lbLast, sizeScale, sizeLast, spinOn, spinSpeed, compressScale, compressLast, bgShade, bgShadePreLux, glow: glowScale, glowLast, tether: tetherScale, tetherLast, tetherColor, tetherDotted, tetherSparse, tetherDashed, backdrop, backdropAlpha, backdropLast, paneAlpha, paneLast, glazeLeft, glazeDoc, glazeCloud, glazeMini, glazeGloss, glazeTabBar, glazeHintBar, luxLeft, luxDoc, luxTab, luxHint, luxMini, leftCollapsed, docCollapsed, docWidth, docHeight, hoverPrev, hideUngr, snapCenter, statsCollapsed, pillCollapsed, tipsCollapsed, pinnedTerms, lensThematic, lensTags, skipTagConfirms, viewNotesAll, viewNotesSun, notesOpen, notesAuto, notesW, carZoom, tooltipsOff: !tooltipsOn })); } catch { /* private mode */ }
 }
 // bottom hint pill: flip to a light pill on a white canvas, dark pill on black
 function syncHintContrast() {
@@ -4662,18 +4658,47 @@ function syncTabBarZ() {
       showing = !!bar.querySelector('.help-open, .sg-help:hover, .sg-help:focus, .sg-help-pop:hover, .sg-help-pop:focus-within');
     } catch {}
     bar.style.zIndex = (showing && !pillOverlapsReader()) ? '30' : '';
+    // A dragged top pill may sit behind the left pane's collapse button/corner
+    // orbs, but never over them (the button has to stay visible and clickable).
+    // #leftPanel's backdrop-filter traps its children in its own stacking
+    // context (z10), so raise the pane above the pill (z20/30) on overlap.
+    const lp = document.getElementById('leftPanel');
+    if (lp && lp.offsetParent) {
+      const a = bar.getBoundingClientRect(), l = lp.getBoundingClientRect();
+      const hit = a.left < l.right + 6 && a.right > l.left - 6 && a.top < l.top + 66 && a.bottom > l.top - 6;
+      lp.style.zIndex = hit ? '31' : '';
+    } else if (lp) lp.style.zIndex = '';
   } catch {}
+}
+// pill dock edge: anchored to the left pane's EXPANDED width (plus the glossary
+// book tab), so collapsing the left pane frees space without dragging the
+// top/bottom pills left — and re-docking while collapsed returns to the same
+// spot (= "move to the right" never snaps back to the pane's collapsed edge).
+// Cached per viewport width; the left pane's width only changes at CSS breakpoints.
+let pillDockL = -1, pillDockVw = -1;
+function pillDockEdge(vw) {
+  const gap = 8;
+  if (pillDockL >= 0 && pillDockVw === vw) return pillDockL;
+  const lp = document.getElementById('leftPanel'), gt = document.getElementById('glossTab');
+  if (!lp) return 8;
+  const wasCollapsed = lp.classList.contains('collapsed');
+  let L = 8;
+  if (wasCollapsed) lp.classList.remove('collapsed'); // measure expanded geometry (sync, before any paint)
+  try {
+    const vis = (el) => el && !el.hidden && el.offsetParent !== null;
+    if (vis(lp)) { const b = lp.getBoundingClientRect(); if (b.left < vw / 2 && b.right > L) L = Math.min(b.right + gap, vw - 120); }
+    if (vis(gt)) { const b = gt.getBoundingClientRect(); if (b.left < vw / 2 && b.right > L) L = Math.min(b.right + gap, vw - 120); } // book tab protrudes 25px
+  } finally {
+    if (wasCollapsed) lp.classList.add('collapsed');
+  }
+  pillDockL = L; pillDockVw = vw;
+  return L;
 }
 function placeTabBar() {
   const bar = document.getElementById('tabBar');
   if (!bar) return;
-  const vw = window.innerWidth, gap = 8;
-  let L = 8, R = vw - 8;
-  const vis = (el) => el && !el.hidden && el.offsetParent !== null;
-  const lp = document.getElementById('leftPanel');
-  if (vis(lp)) { const b = lp.getBoundingClientRect(); if (b.left < vw / 2 && b.right > L) L = Math.min(b.right + gap, vw - 120); }
-  const gt = document.getElementById('glossTab'); // book tab protrudes 25px past the left panel: clear it too
-  if (vis(gt)) { const b = gt.getBoundingClientRect(); if (b.left < vw / 2 && b.right > L) L = Math.min(b.right + gap, vw - 120); }
+  const vw = window.innerWidth;
+  let L = pillDockEdge(vw), R = vw - 8;
   // the pills keep their own natural size (never stretched to match each
   // other) and dock at the lane's left beside the left pane — until the user
   // hand-drags one elsewhere (that position persists; auto-layout then only
@@ -4851,6 +4876,7 @@ function slidePillsTandem(x, leader) {
       applyHintGeom();
     }
   }
+  try { syncTabBarZ(); } catch {} // drag live: keep the left collapse button above the pill
 }
 function applyTabGeom() {
   const box = $('#tabBar'); if (!box) return;
@@ -5064,6 +5090,22 @@ function wirePillDrag(box, set, onTap) {
   box.dataset.pilldrag = '1';
   let mv = null;
   const TAP_SEL = 'button,input,a,select,textarea,label,.glassDot,.glassTip,.luxDot,.sg-help,.hw,[data-sghelp],.sg-help-pop,[contenteditable="true"]';
+  // styled grab hint on the pill's non-button background (mutually exclusive
+  // with button tooltips, so the Exit App key's tooltip never overlaps it)
+  const HINT_SKIP = 'button,input,a,select,textarea,label,[title]:not([title=""]),[data-sghelp],.glassDot,.luxDot,.modeBtn,.exitDot,.glassTip,.sg-help-pop,[contenteditable="true"]';
+  // renderTabs() rebuilds #tabBar.innerHTML, so look up the live tip each time
+  const pillTip = () => box.querySelector(':scope > .pillDragTip');
+  const hintOver = (e) => {
+    const tip = pillTip();
+    if (!tip || tip.dataset.dragging) return;
+    if (e.target && e.target.closest && e.target.closest(HINT_SKIP)) tip.dataset.show = '';
+    else tip.dataset.show = '1';
+  };
+  box.addEventListener('pointerover', hintOver);
+  box.addEventListener('pointerleave', () => { const t = pillTip(); if (t) t.dataset.show = ''; });
+  box.addEventListener('pointerdown', () => { const t = pillTip(); if (t) { t.dataset.show = ''; t.dataset.dragging = '1'; } });
+  box.addEventListener('pointerup', (e) => { const t = pillTip(); if (t) delete t.dataset.dragging; hintOver(e); });
+  box.addEventListener('pointercancel', () => { const t = pillTip(); if (t) { delete t.dataset.dragging; t.dataset.show = ''; } });
   box.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse' && !e.isPrimary) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -5119,6 +5161,82 @@ function flipWorkspaceMode() {
   } catch {}
   toast(bgShade > 0.5 ? '☾ Dark mode — whole workspace' : '☀ Light mode — whole workspace');
 }
+// global tooltip switch (persisted). Native title attributes are stashed in
+// data-tt-title while off and restored on; a MutationObserver keeps dynamically
+// rendered controls covered. Clickable ? help triggers/popovers are exempt.
+const TIP_EXEMPT_SEL = '.sg-help, .sg-help-pop, [data-sghelp]';
+function isTipExempt(el) { return !!(el && el.closest && el.closest(TIP_EXEMPT_SEL)); }
+function stripTitles(root) {
+  if (!root || !root.querySelectorAll) return;
+  try {
+    for (const el of [root, ...root.querySelectorAll('[title]')]) {
+      if (!(el instanceof Element) || isTipExempt(el)) continue;
+      const t = el.getAttribute('title');
+      if (!t) continue;
+      el.setAttribute('data-tt-title', t);
+      el.removeAttribute('title');
+    }
+  } catch {}
+}
+function restoreTitles(root) {
+  if (!root || !root.querySelectorAll) return;
+  try {
+    for (const el of root.querySelectorAll('[data-tt-title]')) {
+      if (isTipExempt(el)) continue;
+      const t = el.getAttribute('data-tt-title');
+      if (t !== null) el.setAttribute('title', t);
+      el.removeAttribute('data-tt-title');
+    }
+  } catch {}
+}
+function syncTooltipsBtn() {
+  try {
+    const b = document.getElementById('tooltipsBtn');
+    if (!b) return;
+    const glyph = b.querySelector('[aria-hidden="true"]');
+    if (glyph) glyph.textContent = tooltipsOn ? 'ⓘ' : '⊘';
+    // no native title: the styled .glassTip is the only hover caption here
+    b.removeAttribute('title');
+    b.removeAttribute('data-tt-title');
+    b.setAttribute('aria-label', tooltipsOn
+      ? 'Tooltips on — click to turn off all hover tips across the app (the ? help buttons stay)'
+      : 'Tooltips off — click to turn all hover tips back on (the ? help buttons stay)');
+    b.setAttribute('aria-pressed', String(!tooltipsOn));
+    const tip = b.querySelector('.glassTip');
+    if (tip) tip.textContent = tooltipsOn
+      ? 'Tooltips on — click to turn off all hover tips across the app. The clickable "?" help buttons always stay.'
+      : 'Tooltips off — click to bring all hover tips back. The clickable "?" help buttons always stay.';
+  } catch {}
+}
+let tipObserverAttached = false;
+function applyTooltipsPref() {
+  document.body.classList.toggle('notooltips', !tooltipsOn);
+  if (tooltipsOn) restoreTitles(document.body);
+  else stripTitles(document.body);
+  syncTooltipsBtn();
+  if (!tipObserverAttached && typeof MutationObserver !== 'undefined') {
+    tipObserverAttached = true;
+    new MutationObserver((muts) => {
+      if (tooltipsOn) return;
+      for (const m of muts) {
+        if (m.type === 'attributes') {
+          const el = m.target;
+          if (!(el instanceof Element) || isTipExempt(el)) continue;
+          const t = el.getAttribute('title');
+          if (t) { el.setAttribute('data-tt-title', t); el.removeAttribute('title'); }
+        } else if (m.type === 'childList') {
+          for (const n of m.addedNodes) if (n.nodeType === 1) stripTitles(n);
+        }
+      }
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['title'] });
+  }
+}
+function toggleTooltips() {
+  tooltipsOn = !tooltipsOn;
+  applyTooltipsPref();
+  saveUi();
+  toast(tooltipsOn ? 'Tooltips back on' : 'Tooltips off — the ? help buttons still work');
+}
 function renderTabs() {
   const bar = $('#tabBar');
   if (!bar) return;
@@ -5152,7 +5270,7 @@ function renderTabs() {
     }
     plusAfter.set(last, rep);
   }
-  bar.innerHTML = `<button class="glassDot" data-glaze="tabBar" aria-label="Toggle the frosted-glass background of this pill"><span class="glassTip">Polished-glass finish — click to switch this pill to a flat background, click again to bring the glass back. Text and controls always stay on top.</span></button><button class="luxDot" data-luxe="tabBar" aria-label="Toggle luxury gold for the whole workspace"><span class="glassTip">Luxury finish — click to dress the whole workspace in gold-trimmed cosmic glass, click again to return to the standard finish.</span></button>${luxTab ? '' : '<button class="modeBtn" id="modeBtn" title="Light mode — flip the whole workspace light">☾</button>'}<span class="tabbar-label">${vault.tabs.length ? 'Active Visi|Docsverse Projects' : 'Visi|Docsverse Projects'}</span><span class="tabbar-row">` + (() => {
+  bar.innerHTML = `<button class="glassDot" data-glaze="tabBar" aria-label="Toggle the frosted-glass background of this pill"><span class="glassTip">Polished-glass finish — click to switch this pill to a flat background, click again to bring the glass back. Text and controls always stay on top.</span></button><button class="luxDot" data-luxe="tabBar" aria-label="Toggle luxury gold for the whole workspace"><span class="glassTip">Luxury finish — click to dress the whole workspace in gold-trimmed cosmic glass, click again to return to the standard finish.</span></button><button class="exitDot" id="exitAppBtn" aria-label="Exit App"><span aria-hidden="true">⏻</span><span class="glassTip">Exit App — same save check as the window X, then the app closes in 3 seconds. Cancel or Close now on the countdown.</span></button><button class="ttDot" id="tooltipsBtn" aria-label="Toggle tooltips"><span aria-hidden="true">ⓘ</span><span class="glassTip">Tooltips on — click to turn off all hover tips across the app. The clickable "?" help buttons always stay.</span></button>${luxTab ? '' : '<button class="modeBtn" id="modeBtn" title="Light mode — flip the whole workspace light">☾</button>'}<span class="tabbar-label">${vault.tabs.length ? 'Active Visi|Docsverse Projects' : 'Visi|Docsverse Projects'}</span><span class="tabbar-row">` + (() => {
     const tabHtml = (t) => {
       const iso = vault.isIso(t);
       const tinted = iso && typeof t.color === 'string' && /^#[0-9a-f]{6}$/i.test(t.color);
@@ -5176,12 +5294,15 @@ function renderTabs() {
     }).join('');
   })() + (vault.tabs.length
     ? '' // no trailing add button: every universe already carries its own "+"
-    : `<span class="ugroup ugroupghost live" title="Empty universe — click Create a project to start your first project"><button class="tab tabghost" data-addtab="1" title="${esc(plusCaption('createTab'))}">Create a project</button></span>`) + `</span>` + `<span class="viewmodes"><span class="hw"><span class="sg-help" data-sghelp tabindex="0">?</span><div class="sg-help-pop" role="note" data-help-pop="viewMain"><span class="help-text" data-help-text="viewMain">${esc(helpTexts.viewMain)}</span><button class="help-edit-btn" data-help-edit="viewMain" title="Edit this explanation">✎ edit</button></div></span><button class="vm howstart" data-howstart="1" title="How to start — a quick guide to projects, tabs and separate universes">How to start</button><button class="vm vmpill" data-vm="main" title="Main view — the regular canvas universe (one body per document)">MAIN</button><span class="hw"><span class="sg-help" data-sghelp tabindex="0">?</span><div class="sg-help-pop" role="note" data-help-pop="viewThematic"><span class="help-text" data-help-text="viewThematic">${esc(helpTexts.viewThematic)}</span><button class="help-edit-btn" data-help-edit="viewThematic" title="Edit this explanation">✎ edit</button></div></span><button class="vm vmpill" data-vm="thematic" title="Thematic view — the ideas the documents share, distilled into theme bodies">THEMATIC</button><span class="hw"><span class="sg-help" data-sghelp tabindex="0">?</span><div class="sg-help-pop" role="note" data-help-pop="viewTag"><span class="help-text" data-help-text="viewTag">${esc(helpTexts.viewTag)}</span><button class="help-edit-btn" data-help-edit="viewTag" title="Edit this explanation">✎ edit</button></div></span><button class="vm vmpill" data-vm="tag" title="Tags view — the labels on the documents, one body per tag (same as Show tags view in the tags pane)">TAGS</button><button class="vm taginv" data-tagpop="1" title="See Tags Inventory — every tag in this verse as pills on a glass card">See Tags Inventory</button></span><button class="vm pilltoggle" data-pilltoggle="1" title="${pillCollapsed ? 'Restore the projects pill' : 'Collapse the projects pill (view modes stay)'}">${pillCollapsed ? '▾' : '▴'}</button>`
+    : `<span class="ugroup ugroupghost live" title="Empty universe — click Create a project to start your first project"><button class="tab tabghost" data-addtab="1" title="${esc(plusCaption('createTab'))}">Create a project</button></span>`) + `</span>` + `<span class="viewmodes"><button class="vm howstart" data-howstart="1" title="How to start — a quick guide to projects, tabs and separate universes">How to start</button><span class="hw"><button class="vm vmpill" data-vm="main" title="Main view — the regular canvas universe (one body per document)"><span class="vmlbl">MAIN<span class="sg-help" data-sghelp tabindex="0">?</span></span></button><div class="sg-help-pop" role="note" data-help-pop="viewMain"><span class="help-text" data-help-text="viewMain">${esc(helpTexts.viewMain)}</span><button class="help-edit-btn" data-help-edit="viewMain" title="Edit this explanation">✎ edit</button></div></span><span class="hw"><button class="vm vmpill" data-vm="thematic" title="Thematic view — the ideas the documents share, distilled into theme bodies"><span class="vmlbl">THEMATIC<span class="sg-help" data-sghelp tabindex="0">?</span></span></button><div class="sg-help-pop" role="note" data-help-pop="viewThematic"><span class="help-text" data-help-text="viewThematic">${esc(helpTexts.viewThematic)}</span><button class="help-edit-btn" data-help-edit="viewThematic" title="Edit this explanation">✎ edit</button></div></span><span class="hw"><button class="vm vmpill" data-vm="tag" title="Tags view — the labels on the documents, one body per tag (same as Show tags view in the tags pane)"><span class="vmlbl">TAGS<span class="sg-help" data-sghelp tabindex="0">?</span></span></button><div class="sg-help-pop" role="note" data-help-pop="viewTag"><span class="help-text" data-help-text="viewTag">${esc(helpTexts.viewTag)}</span><button class="help-edit-btn" data-help-edit="viewTag" title="Edit this explanation">✎ edit</button></div></span><button class="vm taginv" data-tagpop="1" title="See Tags Inventory — every tag in this verse as pills on a glass card">See Tags Inventory</button></span><button class="vm pilltoggle" data-pilltoggle="1" title="${pillCollapsed ? 'Restore the projects pill' : 'Collapse the projects pill (view modes stay)'}">${pillCollapsed ? '▾' : '▴'}</button><div class="pillDragTip">Grab the pill background to center both pills left-to-right — click again to dock them beside the left pane. Drag either pill to move both; double-click to reset.</div>`
   bar.classList.toggle('pillCollapsed', pillCollapsed);
   const pillDot = bar.querySelector('.glassDot'); if (pillDot) pillDot.onclick = glazeDotClick; // renderTabs rebuilds the pill, so re-wire its dot every render
   const pillLux = bar.querySelector('.luxDot'); if (pillLux) pillLux.onclick = luxDotClick; // same: luxury orb is rebuilt too
+  const exitBtn = bar.querySelector('#exitAppBtn'); if (exitBtn) exitBtn.onclick = () => requestExitWithGuard(); // Exit App orb: same save guard as X, then countdown
   const modeBtn = bar.querySelector('#modeBtn'); if (modeBtn) modeBtn.onclick = () => flipWorkspaceMode(); // same: corner mode button is rebuilt too
+  const ttBtn = bar.querySelector('#tooltipsBtn'); if (ttBtn) ttBtn.onclick = () => toggleTooltips(); // tooltips on/off orb
   try { syncModeBtn(); } catch {} // glyph follows bgShade no matter what flipped it
+  try { syncTooltipsBtn(); } catch {} // glyph/title follow tooltipsOn no matter what toggled it
   try { applyDocWidth(); } catch {} // tab widths move the pill; the reader paints above it
   try { syncViewModes(); } catch {}
   try { syncIntakeLog(); } catch {} // the VisiDocsverse pane shows THIS tab's last message, never another verse's
@@ -6263,11 +6384,11 @@ const MANUAL_PDF_NAME = 'VisiDocsverse-User-Manual.pdf';
 // Exact byte size of the shipped PDF. Injected by pack-repo-zip at pack time
 // (stays 0 in the workspace, so a stale constant can never false-alarm here);
 // the installed app refuses to save a short/truncated fetch as a "damaged" PDF.
-const MANUAL_PDF_BYTES = 6733073;
+const MANUAL_PDF_BYTES = 7120091;
 // Packer-injected SHA-256 (hex) of the shipped PDF; empty in the workspace, so
 // the content check only runs in packed builds. Lets the installed app prove
 // the written bytes are identical, not just the same length.
-const MANUAL_PDF_SHA256 = '662f67650f356fee20b0bb6c2bb226e38a9c945c2f626681ceefb4e2926314af';
+const MANUAL_PDF_SHA256 = '5d84951f1d16107a628a08594d41186e088aec5d912c8c984aaebfe6509d2be2';
 // Prefetched bytes: fetched once per pane-open via fetch (the channel that
 // resolves live workspace files), zipped with the vendored fflate, so the
 // click-time download below needs no server round-trip and can stay inside
@@ -11234,7 +11355,8 @@ async function boot() {
     // would (and takes the red pick), so the two rows stay connected either
     // way. With no doc parked, it's the plain view switch as before.
     const vm = e.target.closest('[data-vm]');
-    if (vm) {
+    // a ? inside the book tab opens its help popover, not the view
+    if (vm && !e.target.closest('[data-sghelp]')) {
       e.stopPropagation();
       const mode = vm.dataset.vm;
       const gs = $('#gotoSide');
@@ -11324,23 +11446,23 @@ async function boot() {
     const cgs = e.target.closest('[data-cgsave]');
     if (cgs) {
       e.stopPropagation();
-      // Guard save means "save, then leave": exit at once when the backup is
-      // clean, so a background job (OCR, citations, page-map) landing after
-      // the save cannot re-arm the guard before the user's closing X.
+      // Guard save means "save, then leave": move to the exit countdown as
+      // soon as the backup is clean, so a background job (OCR, citations,
+      // page-map) landing after the save cannot re-arm the guard.
       try { hideCloseGuardPane(); } catch {}
       (async () => {
         try { await saveAllProjects(); } catch {}
         let clean = false;
         try { clean = !needsBackupGuard(); } catch {}
-        if (clean) { try { exitCommitted = true; lastGuardNote = 'saved ok, exit requested'; } catch {} try { exitAfterGuardSave(); } catch {} return; }
+        if (clean) { try { lastGuardNote = 'saved ok, exit requested'; } catch {} let ok = false; try { ok = startExitCountdown('saved'); } catch {} if (!ok) { try { exitAfterGuardSave(); } catch {} } return; }
         try { if (!lastGuardNote || lastGuardNote === 'saved ok, exit requested') lastGuardNote = 'save did NOT complete clean'; } catch {}
-        try { toast(`Save did not finish (${lastGuardNote}) — fix it, or use “Close without saving” [${BUILD_TAG}]`, 9000); } catch {}
+        try { toast(`Save did not finish (${lastGuardNote}) — fix it, or use “Close without saving”`, 9000); } catch {}
         try { showCloseGuardPane(); } catch {}
       })().catch(() => {});
       return;
     }
     const cge = e.target.closest('[data-cgexit]');
-    if (cge) { e.stopPropagation(); exitAppNow(); return; }
+    if (cge) { e.stopPropagation(); let ok = false; try { ok = startExitCountdown('unsaved'); } catch {} if (!ok) exitAppNow(); return; }
     const cgt = e.target.closest('[data-cgstay]');
     if (cgt) { e.stopPropagation(); hideCloseGuardPane(); return; }
     if (e.target && e.target.id === 'howStartPane') { closeHowStart(); return; }
@@ -12748,7 +12870,7 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
   });
   document.addEventListener('click', (e) => { const m = $('#openProjMenu'); if (m && !m.hidden && !m.contains(e.target) && !e.target.closest('[data-openproj]')) m.hidden = true; });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closeCtx(); hideOpenProjMenu(); selSet.clear(); hideBoxSel(); closeSrcPop(); if (!closeCarZoom()) closeCarousel(); $('#propsModal').hidden = true; try { $('#imgLight').hidden = true; } catch {} closeHelpEditor(); closeNoteEditor(); closeNotePop(); closeHowStart(); hideCloseGuardPane(); if (notesOpen) closeNotesPane(); if (pinOpenWord != null) setPin(null); const w2 = document.querySelector('#docShared'); document.querySelectorAll('.help-open').forEach(w => shutHelpPop(w)) }
+    if (e.key === 'Escape') { if (exitCountdownOpen) { cancelExitCountdown(); return; } closeCtx(); hideOpenProjMenu(); selSet.clear(); hideBoxSel(); closeSrcPop(); if (!closeCarZoom()) closeCarousel(); $('#propsModal').hidden = true; try { $('#imgLight').hidden = true; } catch {} closeHelpEditor(); closeNoteEditor(); closeNotePop(); closeHowStart(); hideCloseGuardPane(); if (notesOpen) closeNotesPane(); if (pinOpenWord != null) setPin(null); const w2 = document.querySelector('#docShared'); document.querySelectorAll('.help-open').forEach(w => shutHelpPop(w)) }
     // box-selection shortcut: Delete/Backspace removes the shift-dragged
     // bodies outright (same confirm as the right-click menu)
     if ((e.key === 'Delete' || e.key === 'Backspace') && selSet.size && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName || '')) {
@@ -13094,6 +13216,7 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
   document.querySelectorAll('.luxDot').forEach(b => { b.onclick = luxDotClick; });
   applyGlaze();
   applyLux();
+  applyTooltipsPref(); // global hover-tooltip switch: strip native titles if the user turned them off
   // projects-pill restack: hover/focus/pin of a pill ? must re-decide
   // reader-over-pill vs popover-above (the pill element itself survives
   // renderTabs rebuilds, so one wiring holds for the session).
@@ -13272,7 +13395,9 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
   // back beside the left pane.
   try {
     const topBar = document.getElementById('tabBar');
-    if (topBar && !topBar.title) topBar.title = 'Click the empty background to center both pills left-to-right — click again to dock them beside the left pane. Drag to move.';
+    // Native title is intentionally left empty: the styled .pillDragTip now
+    // carries the grab hint on non-button areas so it never overlaps button tooltips.
+    if (topBar) topBar.removeAttribute('title');
     wirePillDrag(topBar, (x, y) => { slidePillsTandem(x, 'bar'); }, () => { try { togglePillsCenter(); } catch {} }); // TOP pill: horizontal-only tandem drag — the bottom pill slides along; height hard-docked
     wirePillDrag(document.getElementById('hintBar'), (x, y) => { slidePillsTandem(x, 'hint'); }); // BOTTOM pill: horizontal-only tandem drag — the top pill slides along; height hard-docked
   } catch {}
@@ -14672,11 +14797,11 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
         }
       }
       if (!savedTo) downloadMasterFile(obj, name);
-      toast(`Saved ${n} document${n === 1 ? '' : 's'}${savedTo ? ' to ' + savedTo : ' to your computer'} — this file is your backup [${BUILD_TAG}]`);
+      toast(`Saved ${n} document${n === 1 ? '' : 's'}${savedTo ? ' to ' + savedTo : ' to your computer'} — this file is your backup`);
       setLog(`Projects saved to computer — ${n} documents (backup copy; the in-app copy keeps autosaving)`);
       backupClean = true; // the file on the computer now matches the workspace
       try { lastGuardNote = `saved ok (${n} doc${n === 1 ? '' : 's'}${savedTo ? ' → ' + savedTo : ' to file'})`; } catch {}
-    } catch (e) { toast(`Could not save projects (${(e && e.message) || e}) [${BUILD_TAG}]`, 9000); try { lastGuardNote = 'save FAILED: ' + ((e && e.message) || e); } catch {} }
+    } catch (e) { toast(`Could not save projects (${(e && e.message) || e})`, 9000); try { lastGuardNote = 'save FAILED: ' + ((e && e.message) || e); } catch {} }
   }
   // "Open Project" dropdown: master-file rows (load / merge from a
   // computer file — desktop-safe, ships in installers). Closing a canvas
