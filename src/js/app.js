@@ -209,7 +209,7 @@ if (typeof Neutralino !== 'undefined' && window.__neutralinoInitDone && !window.
     if (!held) {
       let ok = false;
       try { ok = startExitCountdown('saved'); } catch {}
-      if (!ok) { try { await Neutralino.app.exit(); } catch {} neutralinoExitLadder(); }
+      if (!ok) { try { showClosingHaze(); } catch {} try { await Neutralino.app.exit(); } catch {} neutralinoExitLadder(); }
       return;
     }
     try { localStorage.setItem('visidocsverse.closeprobe', JSON.stringify({ at: Date.now() })); } catch {}
@@ -254,7 +254,7 @@ if (typeof window !== 'undefined') {
             let held = true;
             try { held = needsBackupGuard(); } catch { held = true; }
             try { e.preventDefault(); } catch {}
-            if (!held) { let ok = false; try { ok = startExitCountdown('saved'); } catch {} if (!ok) { tauriCloseAllowed = true; try { await win.close(); } catch {} } return; }
+            if (!held) { let ok = false; try { ok = startExitCountdown('saved'); } catch {} if (!ok) { try { showClosingHaze(); } catch {} tauriCloseAllowed = true; try { await win.close(); } catch {} } return; }
             try { localStorage.setItem('visidocsverse.closeprobe', JSON.stringify({ at: Date.now() })); } catch {}
             try { showCloseGuardPane(); } catch {}
           });
@@ -318,11 +318,34 @@ function requestExitWithGuard() {
 let exitCountdownRaf = null;
 let exitCountdownCommitted = false;
 let exitCountdownOpen = false;
+// Closing haze: the full-window dim + blur shown the moment the exit ladder
+// starts, so the ~2s shutdown delay visibly acknowledges the close. An 8s
+// failsafe clears it if the native exit never lands; Cancel never shows it.
+let closingHazeTimer = null;
+let closingHazeGen = 0;
+function showClosingHaze() {
+  const el = document.getElementById('closingHaze');
+  if (!el) return;
+  const gen = ++closingHazeGen;
+  if (closingHazeTimer) { clearTimeout(closingHazeTimer); closingHazeTimer = null; }
+  if (el.hidden) {
+    el.hidden = false;
+    requestAnimationFrame(() => { if (gen === closingHazeGen && !el.hidden) el.classList.add('on'); });
+  } else el.classList.add('on');
+  closingHazeTimer = setTimeout(() => { if (gen === closingHazeGen) hideClosingHaze(); }, 8000);
+}
+function hideClosingHaze() {
+  closingHazeGen++;
+  if (closingHazeTimer) { clearTimeout(closingHazeTimer); closingHazeTimer = null; }
+  const el = document.getElementById('closingHaze');
+  if (el) { el.classList.remove('on'); el.hidden = true; }
+}
 function cancelExitCountdown() {
   if (exitCountdownRaf) { cancelAnimationFrame(exitCountdownRaf); exitCountdownRaf = null; }
   exitCountdownOpen = false;
   const box = document.getElementById('exitCountdown');
   if (box) box.hidden = true;
+  try { hideClosingHaze(); } catch {}
   if (exitCountdownCommitted) { try { exitCommitted = false; } catch {} exitCountdownCommitted = false; }
 }
 // Autosave, then show the "Closing in 3 sec" countdown after a deliberate
@@ -364,6 +387,7 @@ function startExitCountdown(savedState = 'saved') {
   return true;
 }
 function exitAppNow() {
+  try { showClosingHaze(); } catch {}
   try { localStorage.removeItem('visidocsverse.closeprobe'); } catch {} // deliberate exit through the dialog — nothing to report next boot
   hideCloseGuardPane();
   try { if (typeof Neutralino !== 'undefined') { neutralinoExitLadder(); return; } } catch {}
@@ -382,7 +406,13 @@ function exitAppNow() {
     }
   } catch {}
   try { window.close(); } catch {}
-  toast('This preview cannot close its own window — close it yourself when ready', 5000);
+  // A browser/preview that refuses window.close() fails immediately: briefly
+  // hold the acknowledgement, then clear the curtain so the toast is readable.
+  setTimeout(() => {
+    if (window.closed) return;
+    try { hideClosingHaze(); } catch {}
+    toast('This preview cannot close its own window — close it yourself when ready', 5000);
+  }, 1200);
 }
 // Neutralino exit ladder: app.exit() is clean (stops the server, closes the
 // window) but on some machines the window survives it — retried once, then
@@ -397,12 +427,16 @@ function exitAppNow() {
 // a storage wedge). So the kill is a last resort with a long flush grace,
 // and the installer ships Repair-VisiDocsVerse.bat as the external recovery.
 function neutralinoExitLadder() {
+  try { showClosingHaze(); } catch {}
   try { Promise.resolve(Neutralino.app.exit()).catch(() => {}); } catch {}
   setTimeout(() => {
     try { Promise.resolve(Neutralino.app.exit()).catch(() => {}); } catch {}
     setTimeout(() => {
       try { Promise.resolve(Neutralino.app.killProcess()).catch(() => {}); } catch {}
       setTimeout(() => {
+        // Exit failed: clear the curtain even before the 8s failsafe so the
+        // guard pane / toast below is immediately clickable.
+        try { hideClosingHaze(); } catch {}
         // The pane is the guard's control surface: only show it when there is
         // still unsaved work to guard. A failed exit with nothing to save
         // (e.g. X during first-run activation) stays a quiet toast instead.
@@ -15277,7 +15311,7 @@ function paneSelMenu(e, root, baseAt, withPath, docId, onSent) {
     if (!f) return;
     await absorbMasterIntoCanvas(f);
   };
-            window.__visidocsverse = { get uni() { return uni; }, get unis() { return unis; }, get thematicThemes() { return thematicThemes; }, ren, vault, rebuild, rebuildAllTabs, entangleSync, renderTabs, switchCanvas, closeCanvas, removeFromCanvas, deleteEverywhere, removeAllFromCanvas, removeIdsFromCanvas, removeUniverseFromCanvas, toggleAssoc: (...a) => vault.toggleAssoc(...a), confirmDlg, infoDlg, openPickModal, setLog, syncIntakeLog, dismissIntakeLog, saveIntakeReport, selFan, openSrcPop, closeSrcPop, srcSection, buildBackupObject, applyBackupObject, mergeBackupObject, looksLikeBackup, countBackupDocs, collectHandoffData, renderHandoffText, openHandoffModal, setNotes, renderNotesPane, restoreMasterFromFile, absorbMasterIntoCanvas, ingestFiles, getDropFiles, nativeFolderImport, readFileAsText, intakeAllowed, cleanName, deleteTag, deleteTagEverywhere, mergeTags, renameTag, renameTagConfirm, openTagRenameEditor, openTagPop, closeTagPop, openHowStart, closeHowStart, downloadUserManual, showCloseGuardPane, hideCloseGuardPane, needsBackupGuard, markBackupDirty, exitAppNow, showAssoc, hideAssoc, showAssocAll, clearAssoc, focusAssocDoc, toggleSnapCenter, get snapCenter() { return snapCenter; }, saveAllProjects, reconcilePillDom, pillAudit, lastLoadError: null, lastLoadInfo: null, get activeId() { return activeId; }, defocusSun, getNote, saveNote, deleteNote, getThematicWhole, wholeVisidocsverseDocs, get thematicWhole() { return thematicWhole; }, get wholeThemes() { return wholeThemes; }, get helpTexts() { return { ...helpTexts }; }, openHelpEditor, helpEditAllowed, DEFAULT_HELP, eula: { accepted: () => eulaAccepted(), show: () => showEulaModal() }, update: { version: APP_VERSION, gate: () => needsUpdateCheck(), check: (n) => checkForUpdates(n || toast), show: (info, n) => showUpdateBanner(info, n || toast), hide: (r) => hideUpdateBanner(r !== false), webVersion: WEB_VERSION, running: () => runningWebVersion(), backend: () => loaderBackend(), restart: () => { try { toast('Updates apply by themselves next time you open the app — nothing to press.'); } catch (e) {} } }, get lastSeed() { return lastSeedCount; }, license: { gate: () => needsLicenseGate(), show: (note) => showLicenseModal(note), dodoStartup: () => verifyLicenseOnStartup(), dodoActivate: (k, n) => activateLicenseKey(k, n), dodoDeactivate: () => deactivateLicenseRemote(), trial: { status: () => trialStatus(), endDate: (s) => trialEndDate(s), days: TRIAL_DAYS, readonly: () => isTrialReadOnly(), paywall: () => openTrialPaywall(), subscribe: () => openSubscribePage(), expiredModal: (st) => showTrialExpiredModal(st) } } };
+            window.__visidocsverse = { get uni() { return uni; }, get unis() { return unis; }, get thematicThemes() { return thematicThemes; }, ren, vault, rebuild, rebuildAllTabs, entangleSync, renderTabs, switchCanvas, closeCanvas, removeFromCanvas, deleteEverywhere, removeAllFromCanvas, removeIdsFromCanvas, removeUniverseFromCanvas, toggleAssoc: (...a) => vault.toggleAssoc(...a), confirmDlg, infoDlg, openPickModal, setLog, syncIntakeLog, dismissIntakeLog, saveIntakeReport, selFan, openSrcPop, closeSrcPop, srcSection, buildBackupObject, applyBackupObject, mergeBackupObject, looksLikeBackup, countBackupDocs, collectHandoffData, renderHandoffText, openHandoffModal, setNotes, renderNotesPane, restoreMasterFromFile, absorbMasterIntoCanvas, ingestFiles, getDropFiles, nativeFolderImport, readFileAsText, intakeAllowed, cleanName, deleteTag, deleteTagEverywhere, mergeTags, renameTag, renameTagConfirm, openTagRenameEditor, openTagPop, closeTagPop, openHowStart, closeHowStart, downloadUserManual, showCloseGuardPane, hideCloseGuardPane, needsBackupGuard, markBackupDirty, showClosingHaze, hideClosingHaze, exitAppNow, showAssoc, hideAssoc, showAssocAll, clearAssoc, focusAssocDoc, toggleSnapCenter, get snapCenter() { return snapCenter; }, saveAllProjects, reconcilePillDom, pillAudit, lastLoadError: null, lastLoadInfo: null, get activeId() { return activeId; }, defocusSun, getNote, saveNote, deleteNote, getThematicWhole, wholeVisidocsverseDocs, get thematicWhole() { return thematicWhole; }, get wholeThemes() { return wholeThemes; }, get helpTexts() { return { ...helpTexts }; }, openHelpEditor, helpEditAllowed, DEFAULT_HELP, eula: { accepted: () => eulaAccepted(), show: () => showEulaModal() }, update: { version: APP_VERSION, gate: () => needsUpdateCheck(), check: (n) => checkForUpdates(n || toast), show: (info, n) => showUpdateBanner(info, n || toast), hide: (r) => hideUpdateBanner(r !== false), webVersion: WEB_VERSION, running: () => runningWebVersion(), backend: () => loaderBackend(), restart: () => { try { toast('Updates apply by themselves next time you open the app — nothing to press.'); } catch (e) {} } }, get lastSeed() { return lastSeedCount; }, license: { gate: () => needsLicenseGate(), show: (note) => showLicenseModal(note), dodoStartup: () => verifyLicenseOnStartup(), dodoActivate: (k, n) => activateLicenseKey(k, n), dodoDeactivate: () => deactivateLicenseRemote(), trial: { status: () => trialStatus(), endDate: (s) => trialEndDate(s), days: TRIAL_DAYS, readonly: () => isTrialReadOnly(), paywall: () => openTrialPaywall(), subscribe: () => openSubscribePage(), expiredModal: (st) => showTrialExpiredModal(st) } } };
     try { Object.assign(window.__visidocsverse, { docApaInfo, docApaText, docApaHtml, copyApaCite, apaSentenceCase, apaTitleCaseJournal, apaAuthorText, mediaKind, hydrateMedia, fileTypeKey, notesImageDrop, deleteNoteEntry, setNotes, closeNotesPane, renderNotesPane, openNotePop, closeNotePop, openNoteEditor, closeNoteEditor, resolveCiteMeta, origPut, origGet, get notesOpen() { return notesOpen; }, get notesDocId() { return notesDocId; }, get shownId() { return shownId; }, get paneId() { return paneId; } }); } catch {} // notes/APA handles for scripted checks
   try { Object.assign(window.__visidocsverse, { diskUsable, diskVaultDir, diskVaultLabel, diskPut, diskGetBlob, diskListKeys, migrateIdbOriginalsToDisk, origBlob, purgeImages }); } catch {} // disk-vault handles for scripted checks
   window.addEventListener('resize', () => ren.resize());
